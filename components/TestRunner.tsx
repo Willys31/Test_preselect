@@ -17,6 +17,8 @@ type Props = {
   candidateName: string | null;
   initialStartedAt: string | null;
   serverNow: string;
+  /** Date limite formatée (heure d'Abidjan), null si aucune. */
+  closesAtLabel?: string | null;
 };
 
 const PART_OF: Record<string, string> = {
@@ -57,7 +59,7 @@ function formatTime(sec: number) {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-export function TestRunner({ token, candidateName, initialStartedAt, serverNow }: Props) {
+export function TestRunner({ token, candidateName, initialStartedAt, serverNow, closesAtLabel = null }: Props) {
   const [phase, setPhase] = useState<Phase>(initialStartedAt ? "running" : "intro");
   const [startedAt, setStartedAt] = useState<string | null>(initialStartedAt);
   const [name, setName] = useState(candidateName ?? "");
@@ -265,6 +267,9 @@ export function TestRunner({ token, candidateName, initialStartedAt, serverNow }
           <li className="flex gap-2"><span>📝</span><span>10 questions simples : 7 questions à choix unique et 3 questions courtes (1 à 2 phrases). Aucune connaissance produit et aucun calcul ne sont demandés.</span></li>
           <li className="flex gap-2"><span>➡️</span><span>Les questions s&apos;enchaînent une par une. <strong>Il n&apos;est pas possible de revenir en arrière</strong> : répondez avant de passer à la suivante.</span></li>
           <li className="flex gap-2"><span>🚫</span><span><strong>Restez sur cet onglet.</strong> Si vous quittez la page ou changez d&apos;onglet, un avertissement s&apos;affiche ; au deuxième changement, le test est envoyé automatiquement.</span></li>
+          {closesAtLabel && (
+            <li className="flex gap-2"><span>📅</span><span>Le test est ouvert <strong>jusqu&apos;au {closesAtLabel}</strong> (heure d&apos;Abidjan). Passé ce délai, il ne sera plus possible de le commencer.</span></li>
+          )}
           <li className="flex gap-2"><span>📱</span><span>Ce lien est personnel : dès que vous commencez, il est <strong>réservé à cet appareil</strong> et ne peut plus être ouvert ailleurs. Une seule tentative est autorisée par numéro de téléphone.</span></li>
         </ul>
 

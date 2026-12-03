@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { getDb, rowToCandidate, type Candidate, type Row } from "./db";
+import { getDb, rowToCandidate, type Candidate } from "./db";
 
 /**
  * Génération de liens uniques (sans nom ni téléphone), partagée par le script
@@ -44,7 +44,7 @@ export async function generateLinks(options: {
   count?: number;
   batch?: string | null;
 }): Promise<GenerateResult> {
-  const sql = await getDb();
+  const db = await getDb();
   const batch = options.batch?.trim() || null;
   const now = new Date().toISOString();
   const created: Candidate[] = [];
@@ -52,34 +52,32 @@ export async function generateLinks(options: {
 
   if (options.emails && options.emails.length > 0) {
     for (const email of options.emails) {
-      const found = await sql<Row[]>`SELECT * FROM candidates WHERE email = ${email}`;
-      if (found[0]) {
-        existing.push(rowToCandidate(found[0]));
+      const found = await db.execute({ sql: "SELECT * FROM candidates WHERE email = ?", args: [email] });
+      if (found.rows[0]) {
+        existing.push(rowToCandidate(found.rows[0] as Parameters<typeof rowToCandidate>[0]));
         continue;
       }
-      created.push(blank(email, batch, now));
+      const candidate = blank(email, batch, now);
+      await insert(candidate);
+      created.push(candidate);
     }
   }
 
   const count = Math.max(0, Math.min(options.count ?? 0, 5000));
   for (let i = 0; i < count; i += 1) {
-    created.push(blank(null, batch, now));
-  }
-
-  // Insertion par lots : une requête pour 500 liens plutôt qu'un aller-retour par lien.
-  const CHUNK = 500;
-  for (let i = 0; i < created.length; i += CHUNK) {
-    const rows = created.slice(i, i + CHUNK).map((c) => ({
-      id: c.id,
-      token: c.token,
-      email: c.email,
-      batch: c.batch,
-      created_at: c.created_at,
-    }));
-    await sql`INSERT INTO candidates ${sql(rows, "id", "token", "email", "batch", "created_at")}`;
+    const candidate = blank(null, batch, now);
+    await insert(candidate);
+    created.push(candidate);
   }
 
   return { created, existing };
+
+  async function insert(c: Candidate) {
+    await db.execute({
+      sql: "INSERT INTO candidates (id, token, email, batch, created_at) VALUES (?, ?, ?, ?, ?)",
+      args: [c.id, c.token, c.email, c.batch, c.created_at],
+    });
+  }
 }
 
 function blank(email: string | null, batch: string | null, createdAt: string): Candidate {

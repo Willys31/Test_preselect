@@ -156,24 +156,31 @@ export async function gradeOpenAnswers(answers: Answers): Promise<OpenGrades> {
  * (ou l'erreur) en base. Ne lève jamais : tout est consigné dans ai_status.
  */
 export async function gradeSubmission(submissionId: string): Promise<void> {
-  const sql = await getDb();
-  const rows = await sql<{ answers: unknown }[]>`SELECT answers FROM submissions WHERE id = ${submissionId}`;
-  const row = rows[0];
+  const db = await getDb();
+  const res = await db.execute({ sql: "SELECT answers FROM submissions WHERE id = ?", args: [submissionId] });
+  const row = res.rows[0];
   if (!row) return;
 
   if (!hasApiKey()) {
-    const message = "Aucune clé API DeepSeek configurée (DEEPSEEK_API_KEY). Notez les questions ouvertes manuellement.";
-    await sql`UPDATE submissions SET ai_status = 'skipped', ai_error = ${message} WHERE id = ${submissionId}`;
+    await db.execute({
+      sql: "UPDATE submissions SET ai_status = 'skipped', ai_error = ? WHERE id = ?",
+      args: ["Aucune clé API DeepSeek configurée (DEEPSEEK_API_KEY). Notez les questions ouvertes manuellement.", submissionId],
+    });
     return;
   }
 
-  await sql`UPDATE submissions SET ai_status = 'running', ai_error = NULL WHERE id = ${submissionId}`;
+  await db.execute({
+    sql: "UPDATE submissions SET ai_status = 'running', ai_error = NULL WHERE id = ?",
+    args: [submissionId],
+  });
 
   try {
-    // JSONB : déjà désérialisé par le pilote.
-    const answers = (typeof row.answers === "string" ? JSON.parse(row.answers) : row.answers ?? {}) as Answers;
+    const answers = JSON.parse(String(row.answers)) as Answers;
     const grades = await gradeOpenAnswers(answers);
-    await sql`UPDATE submissions SET ai_status = 'done', ai_grades = ${sql.json(grades)}, ai_error = NULL WHERE id = ${submissionId}`;
+    await db.execute({
+      sql: "UPDATE submissions SET ai_status = 'done', ai_grades = ?, ai_error = NULL WHERE id = ?",
+      args: [JSON.stringify(grades), submissionId],
+    });
   } catch (err) {
     let message = "Erreur inconnue";
     if (err instanceof DeepSeekApiError) {
@@ -184,7 +191,10 @@ export async function gradeSubmission(submissionId: string): Promise<void> {
     } else if (err instanceof Error) {
       message = err.name === "TimeoutError" ? "Délai d'attente dépassé, relancez la notation." : err.message;
     }
-    await sql`UPDATE submissions SET ai_status = 'error', ai_error = ${message} WHERE id = ${submissionId}`;
+    await db.execute({
+      sql: "UPDATE submissions SET ai_status = 'error', ai_error = ? WHERE id = ?",
+      args: [message, submissionId],
+    });
   }
 }
 

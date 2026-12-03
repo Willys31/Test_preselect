@@ -1,66 +1,67 @@
-import { readFileSync } from "node:fs";
+import { createClient, type Client, type InValue } from "@libsql/client";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
-import postgres, { type Sql } from "postgres";
 import type { Alert, Answers, OpenGrades, OpenQuestionId, OpenScore } from "./test-content";
-
-/**
- * Accès à la base PostgreSQL (Supabase en production, PostgreSQL local en développement)
- * via postgres.js. `DATABASE_URL` est la chaîne de connexion fournie par Supabase
- * (de préférence celle du « Transaction pooler », port 6543, adaptée aux hébergeurs serverless).
- */
 
 declare global {
   // Singleton partagé entre les rechargements à chaud du serveur de dev.
-  var __preselectSql: Promise<Sql> | undefined;
+  var __preselectDb: Promise<Client> | undefined;
 }
 
-function isLocal(url: string): boolean {
-  try {
-    const host = new URL(url).hostname;
-    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
-  } catch {
-    return false;
+async function connect(): Promise<Client> {
+  const url = process.env.DATABASE_URL ?? "file:data/preselect.db";
+  if (url.startsWith("file:")) {
+    const file = url.slice("file:".length);
+    mkdirSync(path.dirname(path.resolve(process.cwd(), file)), { recursive: true });
   }
-}
-
-async function connect(): Promise<Sql> {
-  const url = process.env.DATABASE_URL;
-  if (!url || !/^postgres(ql)?:\/\//.test(url)) {
-    throw new Error(
-      "DATABASE_URL doit être une chaîne de connexion PostgreSQL (postgresql://...), par exemple celle de votre projet Supabase.",
+  const client = createClient({ url, authToken: process.env.DATABASE_AUTH_TOKEN });
+  await client.executeMultiple(`
+    CREATE TABLE IF NOT EXISTS candidates (
+      id TEXT PRIMARY KEY,
+      token TEXT NOT NULL UNIQUE,
+      email TEXT,
+      batch TEXT,
+      name TEXT,
+      phone TEXT UNIQUE,
+      device_id TEXT,
+      created_at TEXT NOT NULL,
+      started_at TEXT,
+      submitted_at TEXT
     );
-  }
-  const sql = postgres(url, {
-    // Le pooler Supabase en mode transaction ne supporte pas les requêtes préparées nommées.
-    prepare: false,
-    ssl: isLocal(url) ? false : "require",
-    max: Number(process.env.DATABASE_POOL_MAX ?? 5),
-    idle_timeout: 20,
-    connect_timeout: 15,
-  });
-  const schema = readFileSync(path.join(process.cwd(), "supabase", "schema.sql"), "utf8");
-  await sql.unsafe(schema);
-  return sql;
+    CREATE TABLE IF NOT EXISTS submissions (
+      id TEXT PRIMARY KEY,
+      candidate_id TEXT NOT NULL UNIQUE REFERENCES candidates(id) ON DELETE CASCADE,
+      answers TEXT NOT NULL,
+      mcq_score REAL NOT NULL,
+      alerts TEXT NOT NULL,
+      ai_status TEXT NOT NULL DEFAULT 'pending',
+      ai_error TEXT,
+      ai_grades TEXT,
+      manual_grades TEXT,
+      tab_switches INTEGER NOT NULL DEFAULT 0,
+      duration_sec INTEGER NOT NULL,
+      auto_submitted INTEGER NOT NULL DEFAULT 0,
+      late INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_candidates_created ON candidates(created_at);
+    CREATE INDEX IF NOT EXISTS idx_candidates_email ON candidates(email);
+  `);
+  return client;
 }
 
-export function getDb(): Promise<Sql> {
-  if (!globalThis.__preselectSql) {
-    globalThis.__preselectSql = connect().catch((err) => {
-      globalThis.__preselectSql = undefined;
+export function getDb(): Promise<Client> {
+  if (!globalThis.__preselectDb) {
+    globalThis.__preselectDb = connect().catch((err) => {
+      globalThis.__preselectDb = undefined;
       throw err;
     });
   }
-  return globalThis.__preselectSql;
-}
-
-/** Ferme le pool (scripts en ligne de commande). */
-export async function closeDb(): Promise<void> {
-  const pending = globalThis.__preselectSql;
-  globalThis.__preselectSql = undefined;
-  if (pending) {
-    const sql = await pending.catch(() => null);
-    await sql?.end({ timeout: 5 });
-  }
+  return globalThis.__preselectDb;
 }
 
 export type Candidate = {
@@ -100,26 +101,16 @@ export type Submission = {
   created_at: string;
 };
 
-export type Row = Record<string, unknown>;
+export type Row = Record<string, InValue>;
 
-function str(v: unknown): string {
+function str(v: InValue): string {
   return v === null || v === undefined ? "" : String(v);
 }
-function strOrNull(v: unknown): string | null {
+function strOrNull(v: InValue): string | null {
   return v === null || v === undefined || v === "" ? null : String(v);
 }
-/** Dates : postgres.js renvoie des objets Date pour TIMESTAMPTZ ; l'application manipule des ISO strings. */
-function iso(v: unknown): string {
-  return v instanceof Date ? v.toISOString() : str(v);
-}
-function isoOrNull(v: unknown): string | null {
-  if (v === null || v === undefined || v === "") return null;
-  return v instanceof Date ? v.toISOString() : String(v);
-}
-/** JSONB : déjà désérialisé par le pilote, mais on accepte aussi une chaîne. */
-function json<T>(v: unknown, fallback: T): T {
+function json<T>(v: InValue, fallback: T): T {
   if (v === null || v === undefined || v === "") return fallback;
-  if (typeof v === "object") return v as T;
   try {
     return JSON.parse(String(v)) as T;
   } catch {
@@ -136,9 +127,9 @@ export function rowToCandidate(r: Row): Candidate {
     name: strOrNull(r.name),
     phone: strOrNull(r.phone),
     device_id: strOrNull(r.device_id),
-    created_at: iso(r.created_at),
-    started_at: isoOrNull(r.started_at),
-    submitted_at: isoOrNull(r.submitted_at),
+    created_at: str(r.created_at),
+    started_at: strOrNull(r.started_at),
+    submitted_at: strOrNull(r.submitted_at),
   };
 }
 
@@ -155,56 +146,80 @@ export function rowToSubmission(r: Row): Submission {
     manual_grades: json<Submission["manual_grades"]>(r.manual_grades, null),
     tab_switches: Number(r.tab_switches ?? 0),
     duration_sec: Number(r.duration_sec ?? 0),
-    auto_submitted: Boolean(r.auto_submitted),
-    late: Boolean(r.late),
-    created_at: iso(r.created_at),
+    auto_submitted: Number(r.auto_submitted ?? 0) === 1,
+    late: Number(r.late ?? 0) === 1,
+    created_at: str(r.created_at),
   };
 }
 
+/** Réglages globaux (ex. date limite du test), stockés en clé/valeur. */
+export async function getSetting(key: string): Promise<string | null> {
+  const db = await getDb();
+  const res = await db.execute({ sql: "SELECT value FROM settings WHERE key = ?", args: [key] });
+  return res.rows[0] ? strOrNull((res.rows[0] as Row).value) : null;
+}
+
+export async function setSetting(key: string, value: string | null): Promise<void> {
+  const db = await getDb();
+  if (value === null) {
+    await db.execute({ sql: "DELETE FROM settings WHERE key = ?", args: [key] });
+    return;
+  }
+  await db.execute({
+    sql: "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    args: [key, value],
+  });
+}
+
 export async function findCandidateByToken(token: string): Promise<Candidate | null> {
-  const sql = await getDb();
-  const rows = await sql<Row[]>`SELECT * FROM candidates WHERE token = ${token}`;
-  return rows[0] ? rowToCandidate(rows[0]) : null;
+  const db = await getDb();
+  const res = await db.execute({ sql: "SELECT * FROM candidates WHERE token = ?", args: [token] });
+  return res.rows[0] ? rowToCandidate(res.rows[0] as Row) : null;
 }
 
 export async function findCandidateById(id: string): Promise<Candidate | null> {
-  const sql = await getDb();
-  const rows = await sql<Row[]>`SELECT * FROM candidates WHERE id = ${id}`;
-  return rows[0] ? rowToCandidate(rows[0]) : null;
+  const db = await getDb();
+  const res = await db.execute({ sql: "SELECT * FROM candidates WHERE id = ?", args: [id] });
+  return res.rows[0] ? rowToCandidate(res.rows[0] as Row) : null;
 }
 
 export async function findSubmissionByCandidate(candidateId: string): Promise<Submission | null> {
-  const sql = await getDb();
-  const rows = await sql<Row[]>`SELECT * FROM submissions WHERE candidate_id = ${candidateId}`;
-  return rows[0] ? rowToSubmission(rows[0]) : null;
+  const db = await getDb();
+  const res = await db.execute({
+    sql: "SELECT * FROM submissions WHERE candidate_id = ?",
+    args: [candidateId],
+  });
+  return res.rows[0] ? rowToSubmission(res.rows[0] as Row) : null;
 }
 
 export async function listCandidates(batch?: string): Promise<Candidate[]> {
-  const sql = await getDb();
-  const rows = batch
-    ? await sql<Row[]>`SELECT * FROM candidates WHERE batch = ${batch} ORDER BY created_at DESC`
-    : await sql<Row[]>`SELECT * FROM candidates ORDER BY created_at DESC`;
-  return rows.map(rowToCandidate);
+  const db = await getDb();
+  const res = batch
+    ? await db.execute({ sql: "SELECT * FROM candidates WHERE batch = ? ORDER BY created_at DESC", args: [batch] })
+    : await db.execute("SELECT * FROM candidates ORDER BY created_at DESC");
+  return res.rows.map((r) => rowToCandidate(r as Row));
 }
 
 export async function listBatches(): Promise<{ batch: string; count: number }[]> {
-  const sql = await getDb();
-  const rows = await sql<Row[]>`
-    SELECT batch, COUNT(*) AS n FROM candidates
-    WHERE batch IS NOT NULL GROUP BY batch ORDER BY MAX(created_at) DESC`;
-  return rows.map((r) => ({ batch: str(r.batch), count: Number(r.n ?? 0) }));
+  const db = await getDb();
+  const res = await db.execute(
+    "SELECT batch, COUNT(*) AS n FROM candidates WHERE batch IS NOT NULL GROUP BY batch ORDER BY MAX(created_at) DESC",
+  );
+  return res.rows.map((r) => ({ batch: str((r as Row).batch), count: Number((r as Row).n ?? 0) }));
 }
 
 export async function listCandidatesWithSubmissions(): Promise<
   { candidate: Candidate; submission: Submission | null }[]
 > {
-  const sql = await getDb();
-  const rows = await sql<Row[]>`
-    SELECT c.*, s.id AS s_id, s.answers, s.mcq_score, s.alerts, s.ai_status, s.ai_error, s.ai_grades,
-           s.manual_grades, s.tab_switches, s.duration_sec, s.auto_submitted, s.late, s.created_at AS s_created_at
-    FROM candidates c LEFT JOIN submissions s ON s.candidate_id = c.id
-    ORDER BY c.created_at DESC`;
-  return rows.map((r) => {
+  const db = await getDb();
+  const res = await db.execute(
+    `SELECT c.*, s.id AS s_id, s.answers, s.mcq_score, s.alerts, s.ai_status, s.ai_error, s.ai_grades,
+            s.manual_grades, s.tab_switches, s.duration_sec, s.auto_submitted, s.late, s.created_at AS s_created_at
+     FROM candidates c LEFT JOIN submissions s ON s.candidate_id = c.id
+     ORDER BY c.created_at DESC`,
+  );
+  return res.rows.map((raw) => {
+    const r = raw as Row;
     const candidate = rowToCandidate(r);
     const submission = r.s_id
       ? rowToSubmission({ ...r, id: r.s_id, candidate_id: candidate.id, created_at: r.s_created_at })

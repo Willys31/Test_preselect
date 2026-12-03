@@ -9,6 +9,7 @@ document de référence, et le correcteur retrouve notes, alertes et décision d
 ## Fonctionnalités
 
 **Côté candidat** (`/t/<lien-unique>`)
+- Date limite affichée dans les consignes ; passé ce délai, le lien affiche « Test clos ».
 - Lien unique reçu par email ; le candidat saisit lui-même son nom et son numéro de téléphone au démarrage.
 - Une seule tentative par numéro de téléphone : un numéro déjà utilisé sur un autre lien est refusé.
 - Dès le démarrage, le lien est verrouillé sur l'appareil et le navigateur du candidat (cookie signé) : transféré à
@@ -22,6 +23,7 @@ document de référence, et le correcteur retrouve notes, alertes et décision d
 **Côté correcteur** (`/admin`, protégé par mot de passe)
 - Génération des liens uniques depuis une liste d'emails collée (un lien par email, un email déjà connu garde son lien)
   ou en liens anonymes (N liens sans email), regroupés par lot, puis export CSV `email;lien;lot` pour l'outil de mailing.
+- Date limite du test réglable (heure d'Abidjan) : après cette heure, les liens non ouverts affichent « Test clos » et le démarrage est refusé côté serveur ; un test commencé avant la limite peut être terminé.
 - Tableau des candidats : email d'envoi et lot, nom et numéro déclarés, statut (non ouvert / en cours et verrouillé / rendu), score QCM, score des ouvertes, total, décision (seuils du document), alertes (Q4 éliminatoire, Q5 forte), sorties d'onglet, envoi automatique, hors délai.
 - Fiche candidat : copie complète, avis IA par question ouverte avec justification, notation manuelle qui prime sur l'IA, relance de la notation IA, déverrouillage du lien ou nouvelle tentative, suppression.
 - Export CSV des résultats et CSV des liens (compatibles Excel), filtrables par lot.
@@ -38,24 +40,27 @@ Copier `.env.example` vers `.env.local` et renseigner :
 | --- | --- |
 | `ADMIN_PASSWORD` | Mot de passe de l'espace correcteur |
 | `SESSION_SECRET` | Chaîne aléatoire longue servant à signer le cookie de session |
-| `DATABASE_URL` | Chaîne de connexion PostgreSQL du projet Supabase (voir ci-dessous) |
-| `DATABASE_POOL_MAX` | Facultatif, taille du pool de connexions (5 par défaut) |
+| `DATABASE_URL` | `file:data/preselect.db` en local, ou une URL Turso (`libsql://...`) en production |
+| `DATABASE_AUTH_TOKEN` | Jeton Turso (production uniquement) |
 | `DEEPSEEK_API_KEY` | Clé API DeepSeek pour la notation IA des questions ouvertes |
 | `DEEPSEEK_MODEL` | Facultatif, modèle utilisé (`deepseek-chat` par défaut) |
 | `DEEPSEEK_BASE_URL` | Facultatif, URL de l'API (`https://api.deepseek.com` par défaut) |
 | `APP_URL` | URL publique de l'application, utilisée pour générer les liens candidats |
 
-### Base de données Supabase
+### Base de données
 
-1. Créer un projet sur https://supabase.com (région proche, par exemple Europe de l'Ouest).
-2. Dans *Project Settings > Database > Connection string*, copier la chaîne « Transaction pooler »
-   (port 6543) et remplacer `[YOUR-PASSWORD]` par le mot de passe choisi à la création du projet.
-3. La coller dans `.env.local` comme `DATABASE_URL`.
+Les données (liens, identités déclarées, réponses, notes, alertes) sont stockées dans le fichier SQLite
+`data/preselect.db`, créé automatiquement au premier démarrage. Il s'ouvre avec un outil comme
+DB Browser for SQLite pour consultation.
 
-Les tables (`candidates`, `submissions`) sont créées automatiquement au premier démarrage. Le schéma
-est aussi disponible dans `supabase/schema.sql` pour le créer à la main depuis l'éditeur SQL de Supabase.
-Les données (liens, identités déclarées, réponses, notes, alertes) sont ensuite consultables dans
-*Table Editor* sur Supabase.
+Une migration vers Supabase (PostgreSQL) est prête dans l'historique git, étiquetée `migration-supabase`
+(schéma dans `supabase/schema.sql`). Pour basculer le jour venu :
+
+```powershell
+git checkout migration-supabase -- lib/db.ts lib/links.ts lib/candidate-actions.ts lib/admin-actions.ts lib/grader.ts scripts/generer-liens.ts package.json package-lock.json .env.example README.md
+```
+
+puis `npm install` et renseigner `DATABASE_URL` avec la chaîne « Transaction pooler » du projet Supabase.
 
 Lancer en développement :
 
@@ -116,7 +121,7 @@ quel que soit le score. Une réponse A à la question 5 déclenche une alerte fo
 
 ## Mise en production
 
-1. Utiliser la chaîne « Transaction pooler » de Supabase comme `DATABASE_URL` (adaptée aux hébergeurs serverless comme Vercel).
+1. Créer une base Turso (https://turso.tech) et renseigner `DATABASE_URL` et `DATABASE_AUTH_TOKEN`, ou appliquer la migration Supabase décrite plus haut.
 2. Déployer sur Vercel (ou tout hébergeur Node.js) avec les variables d'environnement ci-dessus et `APP_URL` = l'URL publique.
 3. Vérifier qu'un lien candidat s'ouvre correctement sur mobile avant d'envoyer la première vague, et envoyer d'abord
    un lien de test à sa propre adresse depuis l'outil de mailing pour contrôler la variable `lien`.

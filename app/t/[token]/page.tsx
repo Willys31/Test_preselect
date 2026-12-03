@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { TestRunner } from "@/components/TestRunner";
 import { deviceMatches } from "@/lib/auth";
 import { findCandidateByToken } from "@/lib/db";
+import { formatClosesAt, getClosesAt, isClosed } from "@/lib/deadline";
 import { TEST_SUBTITLE, TEST_TITLE } from "@/lib/test-content";
 
 export const metadata: Metadata = {
@@ -11,7 +12,7 @@ export const metadata: Metadata = {
 
 export default async function CandidatePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const candidate = await findCandidateByToken(token);
+  const [candidate, closesAt] = await Promise.all([findCandidateByToken(token), getClosesAt()]);
 
   if (!candidate) {
     return (
@@ -29,6 +30,17 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
         <Notice tone="neutral" title="Test déjà effectué">
           {candidate.name ? `Bonjour ${candidate.name}, vos` : "Les"} réponses liées à ce lien ont déjà été
           enregistrées. Une seule tentative est autorisée par candidat. L&apos;équipe de recrutement vous recontactera.
+        </Notice>
+      </Shell>
+    );
+  }
+
+  if (!candidate.started_at && isClosed(closesAt)) {
+    return (
+      <Shell>
+        <Notice tone="neutral" title="Test clos">
+          La période de passage du test s&apos;est terminée le {formatClosesAt(closesAt!)} (heure d&apos;Abidjan).
+          Il n&apos;est plus possible de le commencer. Pour toute question, contactez le recruteur.
         </Notice>
       </Shell>
     );
@@ -53,6 +65,7 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
         candidateName={candidate.name}
         initialStartedAt={candidate.started_at}
         serverNow={new Date().toISOString()}
+        closesAtLabel={closesAt ? formatClosesAt(closesAt) : null}
       />
     </Shell>
   );

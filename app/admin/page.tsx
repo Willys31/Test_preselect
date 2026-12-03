@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { CopyLinkButton } from "@/components/CopyLinkButton";
+import { DeadlineForm } from "@/components/DeadlineForm";
 import { ImportLinksForm } from "@/components/ImportLinksForm";
 import { requireAdmin } from "@/lib/auth";
 import { getBaseUrl } from "@/lib/base-url";
 import { listBatches, listCandidatesWithSubmissions } from "@/lib/db";
+import { getClosesAt } from "@/lib/deadline";
 import { hasApiKey } from "@/lib/grader";
 import { formatPhone } from "@/lib/phone";
 import { computeResult } from "@/lib/results";
@@ -30,10 +32,11 @@ export default async function AdminPage({
     ? (filtre as Filter)
     : "tous";
 
-  const [allRows, batches, baseUrl] = await Promise.all([
+  const [allRows, batches, baseUrl, closesAt] = await Promise.all([
     listCandidatesWithSubmissions(),
     listBatches(),
     getBaseUrl(),
+    getClosesAt(),
   ]);
   const aiReady = hasApiKey();
 
@@ -72,6 +75,8 @@ export default async function AdminPage({
           relancez le serveur, ou notez-les manuellement depuis la fiche de chaque candidat.
         </div>
       )}
+
+      <DeadlineForm closesAt={closesAt} />
 
       <ImportLinksForm baseUrl={baseUrl} />
 
