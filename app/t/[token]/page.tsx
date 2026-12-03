@@ -62,7 +62,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 py-6 sm:py-10">
       <header className="mb-6 text-center">
-        <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Elite Experience × Groupe Zino</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Elite Experience</p>
         <h1 className="mt-1 text-lg font-bold text-zinc-900 sm:text-2xl">{TEST_TITLE}</h1>
         <p className="mt-1 text-xs text-zinc-500 sm:text-sm">{TEST_SUBTITLE}</p>
       </header>

@@ -3,7 +3,7 @@
 Application web du test de présélection (Elite Experience × Groupe Zino, Abidjan) :
 les candidats reçoivent par email un lien unique (généré par script ou depuis l'espace correcteur,
 puis envoyé par l'outil de mailing), passent le test sur leur téléphone, les QCM sont corrigés
-automatiquement, les questions ouvertes sont notées par un agent IA (Claude) selon la grille du
+automatiquement, les questions ouvertes sont notées par un agent IA (DeepSeek) selon la grille du
 document de référence, et le correcteur retrouve notes, alertes et décision dans un espace dédié.
 
 ## Fonctionnalités
@@ -38,10 +38,24 @@ Copier `.env.example` vers `.env.local` et renseigner :
 | --- | --- |
 | `ADMIN_PASSWORD` | Mot de passe de l'espace correcteur |
 | `SESSION_SECRET` | Chaîne aléatoire longue servant à signer le cookie de session |
-| `DATABASE_URL` | `file:data/preselect.db` en local, ou une URL Turso (`libsql://...`) en production |
-| `DATABASE_AUTH_TOKEN` | Jeton Turso (production uniquement) |
-| `ANTHROPIC_API_KEY` | Clé API Anthropic pour la notation IA des questions ouvertes |
+| `DATABASE_URL` | Chaîne de connexion PostgreSQL du projet Supabase (voir ci-dessous) |
+| `DATABASE_POOL_MAX` | Facultatif, taille du pool de connexions (5 par défaut) |
+| `DEEPSEEK_API_KEY` | Clé API DeepSeek pour la notation IA des questions ouvertes |
+| `DEEPSEEK_MODEL` | Facultatif, modèle utilisé (`deepseek-chat` par défaut) |
+| `DEEPSEEK_BASE_URL` | Facultatif, URL de l'API (`https://api.deepseek.com` par défaut) |
 | `APP_URL` | URL publique de l'application, utilisée pour générer les liens candidats |
+
+### Base de données Supabase
+
+1. Créer un projet sur https://supabase.com (région proche, par exemple Europe de l'Ouest).
+2. Dans *Project Settings > Database > Connection string*, copier la chaîne « Transaction pooler »
+   (port 6543) et remplacer `[YOUR-PASSWORD]` par le mot de passe choisi à la création du projet.
+3. La coller dans `.env.local` comme `DATABASE_URL`.
+
+Les tables (`candidates`, `submissions`) sont créées automatiquement au premier démarrage. Le schéma
+est aussi disponible dans `supabase/schema.sql` pour le créer à la main depuis l'éditeur SQL de Supabase.
+Les données (liens, identités déclarées, réponses, notes, alertes) sont ensuite consultables dans
+*Table Editor* sur Supabase.
 
 Lancer en développement :
 
@@ -81,8 +95,8 @@ dans Brevo). Chaque candidat reçoit ainsi son propre lien.
 
 ## Notation IA des questions ouvertes
 
-À chaque soumission, les trois questions ouvertes (Q6, Q9, Q10) sont envoyées à Claude
-(`claude-opus-5-5`) avec la grille de notation du document. Le modèle renvoie, pour chaque question,
+À chaque soumission, les trois questions ouvertes (Q6, Q9, Q10) sont envoyées à DeepSeek
+(`deepseek-chat`, API compatible OpenAI, sortie JSON forcée) avec la grille de notation du document. Le modèle renvoie, pour chaque question,
 une note 0 / 0,5 / 1, une justification en français et un signal d'alerte éventuel. Le résultat est
 visible dans la fiche du candidat ; le correcteur peut le remplacer par une note manuelle.
 
@@ -102,7 +116,7 @@ quel que soit le score. Une réponse A à la question 5 déclenche une alerte fo
 
 ## Mise en production
 
-1. Créer une base Turso (https://turso.tech) et renseigner `DATABASE_URL` et `DATABASE_AUTH_TOKEN`.
+1. Utiliser la chaîne « Transaction pooler » de Supabase comme `DATABASE_URL` (adaptée aux hébergeurs serverless comme Vercel).
 2. Déployer sur Vercel (ou tout hébergeur Node.js) avec les variables d'environnement ci-dessus et `APP_URL` = l'URL publique.
 3. Vérifier qu'un lien candidat s'ouvre correctement sur mobile avant d'envoyer la première vague, et envoyer d'abord
    un lien de test à sa propre adresse depuis l'outil de mailing pour contrôler la variable `lien`.

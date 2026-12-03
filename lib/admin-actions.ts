@@ -65,14 +65,11 @@ export async function createLinks(_prev: FormState, formData: FormData): Promise
 export async function deleteCandidate(formData: FormData): Promise<void> {
   await requireAdmin();
   const id = String(formData.get("id") ?? "");
-  const db = await getDb();
-  await db.batch(
-    [
-      { sql: "DELETE FROM submissions WHERE candidate_id = ?", args: [id] },
-      { sql: "DELETE FROM candidates WHERE id = ?", args: [id] },
-    ],
-    "write",
-  );
+  const sql = await getDb();
+  await sql.begin(async (tx) => {
+    await tx`DELETE FROM submissions WHERE candidate_id = ${id}`;
+    await tx`DELETE FROM candidates WHERE id = ${id}`;
+  });
   revalidatePath("/admin");
   redirect("/admin");
 }
@@ -84,14 +81,11 @@ export async function deleteCandidate(formData: FormData): Promise<void> {
 export async function resetCandidate(formData: FormData): Promise<void> {
   await requireAdmin();
   const id = String(formData.get("id") ?? "");
-  const db = await getDb();
-  await db.batch(
-    [
-      { sql: "DELETE FROM submissions WHERE candidate_id = ?", args: [id] },
-      { sql: "UPDATE candidates SET started_at = NULL, submitted_at = NULL, device_id = NULL WHERE id = ?", args: [id] },
-    ],
-    "write",
-  );
+  const sql = await getDb();
+  await sql.begin(async (tx) => {
+    await tx`DELETE FROM submissions WHERE candidate_id = ${id}`;
+    await tx`UPDATE candidates SET started_at = NULL, submitted_at = NULL, device_id = NULL WHERE id = ${id}`;
+  });
   revalidatePath("/admin");
   revalidatePath(`/admin/candidats/${id}`);
 }
@@ -123,11 +117,9 @@ export async function saveManualGrades(_prev: FormState, formData: FormData): Pr
     manual[id] = { score: Number(parsed.data) as OpenScore, note: note || undefined };
   }
 
-  const db = await getDb();
-  await db.execute({
-    sql: "UPDATE submissions SET manual_grades = ? WHERE id = ?",
-    args: [Object.keys(manual).length ? JSON.stringify(manual) : null, sub.id],
-  });
+  const sql = await getDb();
+  const value = Object.keys(manual).length ? sql.json(manual) : null;
+  await sql`UPDATE submissions SET manual_grades = ${value} WHERE id = ${sub.id}`;
   revalidatePath("/admin");
   revalidatePath(`/admin/candidats/${candidateId}`);
   return { ok: true, message: "Notes enregistrées." };

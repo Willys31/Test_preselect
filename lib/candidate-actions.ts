@@ -57,12 +57,9 @@ export async function startTest(token: string, identity: { name: string; phone: 
   const phone = normalizePhone(parsed.data.phone);
   if (!phone) return { ok: false, error: "Numéro de téléphone invalide.", field: "phone" };
 
-  const db = await getDb();
-  const dup = await db.execute({
-    sql: "SELECT id FROM candidates WHERE phone = ? AND id <> ?",
-    args: [phone, candidate.id],
-  });
-  if (dup.rows[0]) {
+  const sql = await getDb();
+  const dup = await sql`SELECT id FROM candidates WHERE phone = ${phone} AND id <> ${candidate.id}`;
+  if (dup[0]) {
     return {
       ok: false,
       error: "Ce numéro a déjà été utilisé pour passer le test. Une seule tentative est autorisée par candidat.",
@@ -71,12 +68,11 @@ export async function startTest(token: string, identity: { name: string; phone: 
   }
 
   const deviceId = randomUUID();
-  const res = await db.execute({
-    sql: `UPDATE candidates SET name = ?, phone = ?, device_id = ?, started_at = ?
-          WHERE id = ? AND started_at IS NULL`,
-    args: [parsed.data.name.replace(/\s+/g, " "), phone, deviceId, now, candidate.id],
-  });
-  if (res.rowsAffected === 0) {
+  const name = parsed.data.name.replace(/\s+/g, " ");
+  const res = await sql`
+    UPDATE candidates SET name = ${name}, phone = ${phone}, device_id = ${deviceId}, started_at = ${now}
+    WHERE id = ${candidate.id} AND started_at IS NULL`;
+  if (res.count === 0) {
     // Démarrage concurrent depuis un autre appareil : celui-ci perd.
     return { ok: false, error: DEVICE_MISMATCH_MESSAGE };
   }
@@ -127,33 +123,17 @@ export async function submitTest(token: string, payload: SubmitPayload): Promise
   const alerts = detectMcqAlerts(answers);
   const submissionId = randomUUID();
 
-  const db = await getDb();
-  await db.batch(
-    [
-      {
-        sql: `INSERT INTO submissions
-              (id, candidate_id, answers, mcq_score, alerts, ai_status, tab_switches, duration_sec, auto_submitted, late, created_at)
-              VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
-        args: [
-          submissionId,
-          candidate.id,
-          JSON.stringify(answers),
-          score,
-          JSON.stringify(alerts),
-          parsed.data.tabSwitches,
-          durationSec,
-          parsed.data.auto ? 1 : 0,
-          late ? 1 : 0,
-          now.toISOString(),
-        ],
-      },
-      {
-        sql: "UPDATE candidates SET submitted_at = ? WHERE id = ?",
-        args: [now.toISOString(), candidate.id],
-      },
-    ],
-    "write",
-  );
+  const sql = await getDb();
+  const nowIso = now.toISOString();
+  await sql.begin(async (tx) => {
+    await tx`
+      INSERT INTO submissions
+        (id, candidate_id, answers, mcq_score, alerts, ai_status, tab_switches, duration_sec, auto_submitted, late, created_at)
+      VALUES
+        (${submissionId}, ${candidate.id}, ${tx.json(answers)}, ${score}, ${tx.json(alerts)}, 'pending',
+         ${parsed.data.tabSwitches}, ${durationSec}, ${parsed.data.auto}, ${late}, ${nowIso})`;
+    await tx`UPDATE candidates SET submitted_at = ${nowIso} WHERE id = ${candidate.id}`;
+  });
 
   // Notation IA des questions ouvertes après l'envoi de la réponse au candidat.
   after(() => gradeSubmission(submissionId));

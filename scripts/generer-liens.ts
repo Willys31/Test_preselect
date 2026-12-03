@@ -11,6 +11,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { closeDb } from "../lib/db";
 import { generateLinks, linksCsv, parseEmails } from "../lib/links";
 
 type Args = { fichier?: string; nombre?: number; lot?: string; sortie?: string; aide?: boolean };
@@ -88,6 +89,7 @@ async function main(): Promise<void> {
 
   console.log(`${result.created.length} lien(s) créé(s)` + (result.existing.length ? `, ${result.existing.length} email(s) avaient déjà un lien (lien existant réutilisé).` : "."));
   console.log(`CSV écrit : ${out}`);
+  await closeDb();
   process.exit(0);
 }
 

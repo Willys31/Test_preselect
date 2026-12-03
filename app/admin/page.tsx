@@ -67,8 +67,8 @@ export default async function AdminPage({
     <div className="space-y-6">
       {!aiReady && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          ⚠️ Aucune clé API Anthropic configurée : les questions ouvertes ne seront pas notées automatiquement.
-          Ajoutez <code className="rounded bg-amber-100 px-1">ANTHROPIC_API_KEY</code> dans <code className="rounded bg-amber-100 px-1">.env.local</code> puis
+          ⚠️ Aucune clé API DeepSeek configurée : les questions ouvertes ne seront pas notées automatiquement.
+          Ajoutez <code className="rounded bg-amber-100 px-1">DEEPSEEK_API_KEY</code> dans <code className="rounded bg-amber-100 px-1">.env.local</code> puis
           relancez le serveur, ou notez-les manuellement depuis la fiche de chaque candidat.
         </div>
       )}
