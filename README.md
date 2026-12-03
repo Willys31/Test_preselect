@@ -1,14 +1,18 @@
 # Test de présélection en ligne — Formation en alternance Vente BtoC
 
 Application web du test de présélection (Elite Experience × Groupe Zino, Abidjan) :
-les candidats passent le test sur leur téléphone via un lien personnel, les QCM sont corrigés
+les candidats reçoivent par email un lien unique (généré par script ou depuis l'espace correcteur,
+puis envoyé par l'outil de mailing), passent le test sur leur téléphone, les QCM sont corrigés
 automatiquement, les questions ouvertes sont notées par un agent IA (Claude) selon la grille du
 document de référence, et le correcteur retrouve notes, alertes et décision dans un espace dédié.
 
 ## Fonctionnalités
 
 **Côté candidat** (`/t/<lien-unique>`)
-- Lien personnel par candidat, une seule tentative par numéro de téléphone.
+- Lien unique reçu par email ; le candidat saisit lui-même son nom et son numéro de téléphone au démarrage.
+- Une seule tentative par numéro de téléphone : un numéro déjà utilisé sur un autre lien est refusé.
+- Dès le démarrage, le lien est verrouillé sur l'appareil et le navigateur du candidat (cookie signé) : transféré à
+  quelqu'un d'autre, il affiche « Lien déjà utilisé sur un autre appareil ». Le correcteur peut le déverrouiller.
 - Consignes puis chronomètre de 10 minutes ancré sur l'horloge du serveur (un rechargement de page ne remet pas le temps à zéro).
 - Une question par écran, sans retour arrière : le bouton « précédent » du navigateur est neutralisé.
 - Détection des sorties d'onglet ou de fenêtre : avertissement à la première, envoi automatique à la deuxième.
@@ -16,10 +20,11 @@ document de référence, et le correcteur retrouve notes, alertes et décision d
 - Message de confirmation à la fin, sans affichage du score.
 
 **Côté correcteur** (`/admin`, protégé par mot de passe)
-- Création des candidats un par un ou par import en masse (« Nom ; Téléphone »), génération des liens, envoi WhatsApp en un clic.
-- Tableau des candidats : statut, score QCM, score des ouvertes, total, décision (seuils du document), alertes (Q4 éliminatoire, Q5 forte), sorties d'onglet, envoi automatique, hors délai.
-- Fiche candidat : copie complète, avis IA par question ouverte avec justification, notation manuelle qui prime sur l'IA, relance de la notation IA, nouvelle tentative, suppression.
-- Export CSV (compatible Excel).
+- Génération des liens uniques depuis une liste d'emails collée (un lien par email, un email déjà connu garde son lien)
+  ou en liens anonymes (N liens sans email), regroupés par lot, puis export CSV `email;lien;lot` pour l'outil de mailing.
+- Tableau des candidats : email d'envoi et lot, nom et numéro déclarés, statut (non ouvert / en cours et verrouillé / rendu), score QCM, score des ouvertes, total, décision (seuils du document), alertes (Q4 éliminatoire, Q5 forte), sorties d'onglet, envoi automatique, hors délai.
+- Fiche candidat : copie complète, avis IA par question ouverte avec justification, notation manuelle qui prime sur l'IA, relance de la notation IA, déverrouillage du lien ou nouvelle tentative, suppression.
+- Export CSV des résultats et CSV des liens (compatibles Excel), filtrables par lot.
 
 ## Installation
 
@@ -46,6 +51,34 @@ npm run dev
 
 Puis ouvrir http://localhost:3000/admin.
 
+## Générer les liens pour l'envoi en masse
+
+Deux façons d'obtenir les liens uniques (identiques dans le résultat) :
+
+**Par script**, à partir d'un fichier d'emails (CSV exporté de l'outil de mailing ou un email par ligne ;
+seul le premier email de chaque ligne est retenu, les lignes sans email sont ignorées) :
+
+```powershell
+npm run liens -- --fichier emails.csv --lot "Vague 1"
+```
+
+ou sans emails, pour N liens anonymes :
+
+```powershell
+npm run liens -- --nombre 500 --lot "Vague 1"
+```
+
+Le script écrit `liens-<date>.csv` (colonnes `email;lien;lot`) et utilise `APP_URL` de `.env.local` pour
+construire les liens : vérifier qu'elle pointe bien vers l'URL publique avant de générer la vraie vague.
+Relancer le script avec le même fichier ne crée pas de doublon : un email déjà connu garde son lien.
+
+**Depuis l'espace correcteur** : bloc « Générer des liens uniques » en haut de `/admin`, puis bouton
+« Télécharger le CSV ».
+
+**Dans l'outil de mailing** (Brevo, Mailchimp, Sendinblue…) : importer le CSV comme contacts avec un attribut
+personnalisé `lien`, puis insérer la variable correspondante dans le modèle d'email (par exemple `{{ contact.LIEN }}`
+dans Brevo). Chaque candidat reçoit ainsi son propre lien.
+
 ## Notation IA des questions ouvertes
 
 À chaque soumission, les trois questions ouvertes (Q6, Q9, Q10) sont envoyées à Claude
@@ -71,7 +104,8 @@ quel que soit le score. Une réponse A à la question 5 déclenche une alerte fo
 
 1. Créer une base Turso (https://turso.tech) et renseigner `DATABASE_URL` et `DATABASE_AUTH_TOKEN`.
 2. Déployer sur Vercel (ou tout hébergeur Node.js) avec les variables d'environnement ci-dessus et `APP_URL` = l'URL publique.
-3. Vérifier qu'un lien candidat s'ouvre correctement sur mobile avant d'envoyer la première vague.
+3. Vérifier qu'un lien candidat s'ouvre correctement sur mobile avant d'envoyer la première vague, et envoyer d'abord
+   un lien de test à sa propre adresse depuis l'outil de mailing pour contrôler la variable `lien`.
 
 Le contenu du test (questions, corrigé, grille des ouvertes, seuils, durée, nombre de sorties d'onglet tolérées)
 est centralisé dans `lib/test-content.ts`.

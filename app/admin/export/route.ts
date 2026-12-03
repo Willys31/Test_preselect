@@ -11,15 +11,18 @@ function cell(v: string | number | null | undefined): string {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   if (!(await isAdmin())) {
     return new Response("Non autorisé", { status: 401 });
   }
-  const rows = await listCandidatesWithSubmissions();
+  const lot = new URL(request.url).searchParams.get("lot");
+  const rows = (await listCandidatesWithSubmissions()).filter((r) => !lot || r.candidate.batch === lot);
 
   const header = [
-    "Nom",
-    "Téléphone",
+    "Email d'envoi",
+    "Lot",
+    "Nom déclaré",
+    "Téléphone déclaré",
     "Statut",
     "Date de rendu",
     "Durée (s)",
@@ -40,9 +43,11 @@ export async function GET() {
   const lines = [header.map(cell).join(";")];
   for (const { candidate, submission } of rows) {
     const result = submission ? computeResult(submission) : null;
-    const status = submission ? "Rendu" : candidate.started_at ? "En cours" : "Invité";
+    const status = submission ? "Rendu" : candidate.started_at ? "En cours" : "Non ouvert";
     lines.push(
       [
+        candidate.email,
+        candidate.batch,
         candidate.name,
         candidate.phone,
         status,

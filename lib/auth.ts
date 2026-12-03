@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 
 const COOKIE_NAME = "preselect_admin";
 const SESSION_HOURS = 12;
+/** Durée de vie du cookie qui lie un lien candidat à l'appareil qui l'a ouvert. */
+const DEVICE_COOKIE_DAYS = 30;
 
 function secret(): string {
   const s = process.env.SESSION_SECRET;
@@ -17,29 +19,39 @@ function sign(payload: string): string {
   return createHmac("sha256", secret()).update(payload).digest("base64url");
 }
 
-export function makeSessionToken(): string {
-  const exp = Date.now() + SESSION_HOURS * 3600 * 1000;
-  const payload = String(exp);
+function safeEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
+
+/** Valeur signée « payload.signature » ; renvoie le payload si la signature est valide. */
+function signValue(payload: string): string {
   return `${payload}.${sign(payload)}`;
+}
+function readSigned(value: string | undefined): string | null {
+  if (!value) return null;
+  const idx = value.lastIndexOf(".");
+  if (idx <= 0) return null;
+  const payload = value.slice(0, idx);
+  const sig = value.slice(idx + 1);
+  return safeEqual(sig, sign(payload)) ? payload : null;
+}
+
+// ---------- Session correcteur ----------
+
+export function makeSessionToken(): string {
+  return signValue(String(Date.now() + SESSION_HOURS * 3600 * 1000));
 }
 
 export function verifySessionToken(token: string | undefined): boolean {
-  if (!token) return false;
-  const [payload, sig] = token.split(".");
-  if (!payload || !sig) return false;
-  const expected = sign(payload);
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
-  return Number(payload) > Date.now();
+  const payload = readSigned(token);
+  return payload !== null && Number(payload) > Date.now();
 }
 
 export function checkPassword(input: string): boolean {
   const expected = process.env.ADMIN_PASSWORD ?? "";
-  if (!expected) return false;
-  const a = Buffer.from(input);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return expected !== "" && safeEqual(input, expected);
 }
 
 export async function isAdmin(): Promise<boolean> {
@@ -66,4 +78,35 @@ export async function setAdminCookie(): Promise<void> {
 export async function clearAdminCookie(): Promise<void> {
   const store = await cookies();
   store.delete(COOKIE_NAME);
+}
+
+// ---------- Verrouillage d'un lien candidat sur un appareil ----------
+
+function deviceCookieName(token: string): string {
+  return `preselect_dev_${token.replace(/[^A-Za-z0-9_-]/g, "")}`;
+}
+
+/** Enregistre sur l'appareil l'identifiant qui lui a été attribué pour ce lien. */
+export async function setDeviceCookie(token: string, deviceId: string): Promise<void> {
+  const store = await cookies();
+  store.set(deviceCookieName(token), signValue(deviceId), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: `/t/${token}`,
+    maxAge: DEVICE_COOKIE_DAYS * 24 * 3600,
+  });
+}
+
+/** Identifiant d'appareil présenté par le navigateur pour ce lien (null si absent ou falsifié). */
+export async function readDeviceCookie(token: string): Promise<string | null> {
+  const store = await cookies();
+  return readSigned(store.get(deviceCookieName(token))?.value);
+}
+
+/** Vrai si cet appareil est celui qui a ouvert le lien. */
+export async function deviceMatches(token: string, deviceId: string | null): Promise<boolean> {
+  if (!deviceId) return true; // lien pas encore ouvert
+  const presented = await readDeviceCookie(token);
+  return presented !== null && safeEqual(presented, deviceId);
 }

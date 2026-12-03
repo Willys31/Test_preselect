@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { TestRunner } from "@/components/TestRunner";
+import { deviceMatches } from "@/lib/auth";
 import { findCandidateByToken } from "@/lib/db";
 import { TEST_SUBTITLE, TEST_TITLE } from "@/lib/test-content";
 
@@ -15,12 +16,9 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
   if (!candidate) {
     return (
       <Shell>
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-          <h1 className="text-xl font-semibold text-red-800">Lien invalide</h1>
-          <p className="mt-2 text-red-700">
-            Ce lien ne correspond à aucun candidat. Vérifiez le lien reçu ou contactez le recruteur.
-          </p>
-        </div>
+        <Notice tone="error" title="Lien invalide">
+          Ce lien ne correspond à aucun candidat. Vérifiez le lien reçu ou contactez le recruteur.
+        </Notice>
       </Shell>
     );
   }
@@ -28,13 +26,22 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
   if (candidate.submitted_at) {
     return (
       <Shell>
-        <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center shadow-sm">
-          <h1 className="text-xl font-semibold text-zinc-900">Test déjà effectué</h1>
-          <p className="mt-2 text-zinc-600">
-            Bonjour {candidate.name}, vos réponses ont déjà été enregistrées. Une seule tentative est
-            autorisée par candidat. L&apos;équipe de recrutement vous recontactera.
-          </p>
-        </div>
+        <Notice tone="neutral" title="Test déjà effectué">
+          {candidate.name ? `Bonjour ${candidate.name}, vos` : "Les"} réponses liées à ce lien ont déjà été
+          enregistrées. Une seule tentative est autorisée par candidat. L&apos;équipe de recrutement vous recontactera.
+        </Notice>
+      </Shell>
+    );
+  }
+
+  if (candidate.started_at && !(await deviceMatches(token, candidate.device_id))) {
+    return (
+      <Shell>
+        <Notice tone="error" title="Lien déjà utilisé sur un autre appareil">
+          Ce lien personnel a été ouvert sur un autre téléphone ou navigateur et y est verrouillé. Si c&apos;est bien
+          vous qui l&apos;avez ouvert, reprenez le test depuis cet appareil ou contactez le recruteur pour le
+          débloquer.
+        </Notice>
       </Shell>
     );
   }
@@ -61,5 +68,18 @@ function Shell({ children }: { children: React.ReactNode }) {
       </header>
       {children}
     </main>
+  );
+}
+
+function Notice({ tone, title, children }: { tone: "error" | "neutral"; title: string; children: React.ReactNode }) {
+  const styles =
+    tone === "error"
+      ? "border-red-200 bg-red-50 text-red-800 [&_p]:text-red-700"
+      : "border-zinc-200 bg-white text-zinc-900 shadow-sm [&_p]:text-zinc-600";
+  return (
+    <div className={`rounded-2xl border p-6 text-center ${styles}`}>
+      <h2 className="text-xl font-semibold">{title}</h2>
+      <p className="mt-2">{children}</p>
+    </div>
   );
 }

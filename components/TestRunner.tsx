@@ -14,7 +14,7 @@ type Phase = "intro" | "starting" | "running" | "submitting" | "done" | "error";
 
 type Props = {
   token: string;
-  candidateName: string;
+  candidateName: string | null;
   initialStartedAt: string | null;
   serverNow: string;
 };
@@ -60,6 +60,9 @@ function formatTime(sec: number) {
 export function TestRunner({ token, candidateName, initialStartedAt, serverNow }: Props) {
   const [phase, setPhase] = useState<Phase>(initialStartedAt ? "running" : "intro");
   const [startedAt, setStartedAt] = useState<string | null>(initialStartedAt);
+  const [name, setName] = useState(candidateName ?? "");
+  const [phone, setPhone] = useState("");
+  const [identityError, setIdentityError] = useState<{ field?: "name" | "phone"; message: string } | null>(null);
   const [answers, setAnswers] = useState<Answers>({});
   const [index, setIndex] = useState(0);
   const [tabSwitches, setTabSwitches] = useState(0);
@@ -208,12 +211,19 @@ export function TestRunner({ token, candidateName, initialStartedAt, serverNow }
     };
   }, [phase, persist, doSubmit]);
 
-  const handleStart = async () => {
+  const handleStart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIdentityError(null);
     setPhase("starting");
-    const res = await startTest(token);
+    const res = await startTest(token, { name, phone });
     if (!res.ok) {
-      setError(res.error);
-      setPhase("error");
+      if (res.field) {
+        setIdentityError({ field: res.field, message: res.error });
+        setPhase("intro");
+      } else {
+        setError(res.error);
+        setPhase("error");
+      }
       return;
     }
     clockOffset.current = new Date(res.serverNow).getTime() - Date.now();
@@ -242,26 +252,57 @@ export function TestRunner({ token, candidateName, initialStartedAt, serverNow }
   };
 
   if (phase === "intro" || phase === "starting") {
+    const inputClass =
+      "mt-1 w-full rounded-xl border px-4 py-3 text-base text-zinc-900 outline-none ring-emerald-500 focus:ring-2";
     return (
       <Card>
-        <h2 className="text-lg font-semibold text-zinc-900">Bonjour {candidateName},</h2>
+        <h2 className="text-lg font-semibold text-zinc-900">Bienvenue,</h2>
         <p className="mt-2 text-zinc-700">
-          Merci de lire attentivement les consignes ci-dessous avant de commencer.
+          Merci de lire attentivement les consignes ci-dessous, puis d&apos;indiquer votre identité avant de commencer.
         </p>
         <ul className="mt-4 space-y-2 text-sm text-zinc-700">
           <li className="flex gap-2"><span>⏱️</span><span>Durée : <strong>10 minutes</strong>. Le chronomètre démarre dès que vous cliquez sur « Commencer » et vos réponses sont envoyées automatiquement à la fin du temps.</span></li>
           <li className="flex gap-2"><span>📝</span><span>10 questions simples : 7 questions à choix unique et 3 questions courtes (1 à 2 phrases). Aucune connaissance produit et aucun calcul ne sont demandés.</span></li>
           <li className="flex gap-2"><span>➡️</span><span>Les questions s&apos;enchaînent une par une. <strong>Il n&apos;est pas possible de revenir en arrière</strong> : répondez avant de passer à la suivante.</span></li>
           <li className="flex gap-2"><span>🚫</span><span><strong>Restez sur cet onglet.</strong> Si vous quittez la page ou changez d&apos;onglet, un avertissement s&apos;affiche ; au deuxième changement, le test est envoyé automatiquement.</span></li>
-          <li className="flex gap-2"><span>1️⃣</span><span>Une seule tentative est autorisée. Répondez avec bon sens et sincérité : c&apos;est la réponse qui vous paraît la meilleure qui compte.</span></li>
+          <li className="flex gap-2"><span>📱</span><span>Ce lien est personnel : dès que vous commencez, il est <strong>réservé à cet appareil</strong> et ne peut plus être ouvert ailleurs. Une seule tentative est autorisée par numéro de téléphone.</span></li>
         </ul>
-        <button
-          onClick={handleStart}
-          disabled={phase === "starting"}
-          className="mt-6 w-full rounded-xl bg-emerald-600 px-4 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60"
-        >
-          {phase === "starting" ? "Démarrage…" : "Commencer le test"}
-        </button>
+
+        <form onSubmit={handleStart} className="mt-6 space-y-4">
+          <label className="block text-sm font-medium text-zinc-800">
+            Nom et prénom
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+              autoComplete="name"
+              placeholder="Ex. Aminata Koné"
+              className={`${inputClass} ${identityError?.field === "name" ? "border-red-400" : "border-zinc-300"}`}
+            />
+          </label>
+          <label className="block text-sm font-medium text-zinc-800">
+            Numéro de téléphone / WhatsApp
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              required
+              inputMode="tel"
+              autoComplete="tel"
+              placeholder="Ex. 07 00 00 00 00"
+              className={`${inputClass} ${identityError?.field === "phone" ? "border-red-400" : "border-zinc-300"}`}
+            />
+          </label>
+          {identityError && (
+            <p role="alert" className="text-sm text-red-600">{identityError.message}</p>
+          )}
+          <button
+            type="submit"
+            disabled={phase === "starting"}
+            className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-60"
+          >
+            {phase === "starting" ? "Démarrage…" : "Commencer le test"}
+          </button>
+        </form>
       </Card>
     );
   }
@@ -271,7 +312,7 @@ export function TestRunner({ token, candidateName, initialStartedAt, serverNow }
       <Card>
         <div className="text-center">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-3xl">✓</div>
-          <h2 className="mt-4 text-xl font-semibold text-zinc-900">Merci {candidateName} !</h2>
+          <h2 className="mt-4 text-xl font-semibold text-zinc-900">Merci {name || candidateName || ""} !</h2>
           <p className="mt-2 text-zinc-700">
             Vos réponses ont bien été enregistrées
             {autoSubmitted ? " (envoi automatique)" : ""}. L&apos;équipe de recrutement d&apos;Elite Experience et du
@@ -288,12 +329,14 @@ export function TestRunner({ token, candidateName, initialStartedAt, serverNow }
       <Card>
         <h2 className="text-lg font-semibold text-red-700">Une erreur est survenue</h2>
         <p className="mt-2 text-zinc-700">{error}</p>
-        <button
-          onClick={() => void doSubmit(autoSubmitted)}
-          className="mt-4 rounded-xl bg-zinc-900 px-4 py-2 font-medium text-white"
-        >
-          Réessayer l&apos;envoi
-        </button>
+        {startedAt && (
+          <button
+            onClick={() => void doSubmit(autoSubmitted)}
+            className="mt-4 rounded-xl bg-zinc-900 px-4 py-2 font-medium text-white"
+          >
+            Réessayer l&apos;envoi
+          </button>
+        )}
       </Card>
     );
   }

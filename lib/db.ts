@@ -19,8 +19,11 @@ async function connect(): Promise<Client> {
     CREATE TABLE IF NOT EXISTS candidates (
       id TEXT PRIMARY KEY,
       token TEXT NOT NULL UNIQUE,
-      name TEXT NOT NULL,
-      phone TEXT NOT NULL UNIQUE,
+      email TEXT,
+      batch TEXT,
+      name TEXT,
+      phone TEXT UNIQUE,
+      device_id TEXT,
       created_at TEXT NOT NULL,
       started_at TEXT,
       submitted_at TEXT
@@ -42,6 +45,7 @@ async function connect(): Promise<Client> {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_candidates_created ON candidates(created_at);
+    CREATE INDEX IF NOT EXISTS idx_candidates_email ON candidates(email);
   `);
   return client;
 }
@@ -59,8 +63,16 @@ export function getDb(): Promise<Client> {
 export type Candidate = {
   id: string;
   token: string;
-  name: string;
-  phone: string;
+  /** Email auquel le lien a été envoyé (null pour un lien anonyme). */
+  email: string | null;
+  /** Lot de génération (ex. « Vague 1 »). */
+  batch: string | null;
+  /** Nom déclaré par le candidat au démarrage du test. */
+  name: string | null;
+  /** Numéro déclaré par le candidat au démarrage (normalisé, unique). */
+  phone: string | null;
+  /** Identifiant de l'appareil qui a ouvert le lien (verrouillage). */
+  device_id: string | null;
   created_at: string;
   started_at: string | null;
   submitted_at: string | null;
@@ -85,13 +97,13 @@ export type Submission = {
   created_at: string;
 };
 
-type Row = Record<string, InValue>;
+export type Row = Record<string, InValue>;
 
 function str(v: InValue): string {
   return v === null || v === undefined ? "" : String(v);
 }
 function strOrNull(v: InValue): string | null {
-  return v === null || v === undefined ? null : String(v);
+  return v === null || v === undefined || v === "" ? null : String(v);
 }
 function json<T>(v: InValue, fallback: T): T {
   if (v === null || v === undefined || v === "") return fallback;
@@ -106,8 +118,11 @@ export function rowToCandidate(r: Row): Candidate {
   return {
     id: str(r.id),
     token: str(r.token),
-    name: str(r.name),
-    phone: str(r.phone),
+    email: strOrNull(r.email),
+    batch: strOrNull(r.batch),
+    name: strOrNull(r.name),
+    phone: strOrNull(r.phone),
+    device_id: strOrNull(r.device_id),
     created_at: str(r.created_at),
     started_at: strOrNull(r.started_at),
     submitted_at: strOrNull(r.submitted_at),
@@ -152,6 +167,22 @@ export async function findSubmissionByCandidate(candidateId: string): Promise<Su
     args: [candidateId],
   });
   return res.rows[0] ? rowToSubmission(res.rows[0] as Row) : null;
+}
+
+export async function listCandidates(batch?: string): Promise<Candidate[]> {
+  const db = await getDb();
+  const res = batch
+    ? await db.execute({ sql: "SELECT * FROM candidates WHERE batch = ? ORDER BY created_at DESC", args: [batch] })
+    : await db.execute("SELECT * FROM candidates ORDER BY created_at DESC");
+  return res.rows.map((r) => rowToCandidate(r as Row));
+}
+
+export async function listBatches(): Promise<{ batch: string; count: number }[]> {
+  const db = await getDb();
+  const res = await db.execute(
+    "SELECT batch, COUNT(*) AS n FROM candidates WHERE batch IS NOT NULL GROUP BY batch ORDER BY MAX(created_at) DESC",
+  );
+  return res.rows.map((r) => ({ batch: str((r as Row).batch), count: Number((r as Row).n ?? 0) }));
 }
 
 export async function listCandidatesWithSubmissions(): Promise<

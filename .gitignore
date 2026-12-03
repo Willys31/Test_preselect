@@ -42,3 +42,5 @@ next-env.d.ts
 
 #AI
 .claude
+# CSV de liens generes par le script (contiennent des emails de candidats)
+/liens-*.csv

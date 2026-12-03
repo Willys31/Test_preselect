@@ -3,8 +3,10 @@
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import { z } from "zod";
+import { deviceMatches, setDeviceCookie } from "./auth";
 import { findCandidateByToken, findSubmissionByCandidate, getDb } from "./db";
 import { gradeSubmission } from "./grader";
+import { normalizePhone } from "./phone";
 import {
   detectMcqAlerts,
   GRACE_SECONDS,
@@ -14,26 +16,72 @@ import {
   type Answers,
 } from "./test-content";
 
+const DEVICE_MISMATCH_MESSAGE =
+  "Ce lien a déjà été ouvert sur un autre appareil ou navigateur. Si c'est bien le vôtre, contactez le recruteur pour le débloquer.";
+
 export type StartResult =
   | { ok: true; startedAt: string; serverNow: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; field?: "name" | "phone" };
 
-export async function startTest(token: string): Promise<StartResult> {
+const IdentitySchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  phone: z.string().trim().min(6).max(30),
+});
+
+/**
+ * Démarre le test : enregistre l'identité déclarée, vérifie l'unicité du numéro,
+ * verrouille le lien sur cet appareil et lance le chronomètre.
+ * Si le test a déjà démarré sur cet appareil, renvoie simplement l'heure de départ (reprise).
+ */
+export async function startTest(token: string, identity: { name: string; phone: string }): Promise<StartResult> {
   const candidate = await findCandidateByToken(token);
   if (!candidate) return { ok: false, error: "Lien invalide." };
   if (candidate.submitted_at) return { ok: false, error: "Ce test a déjà été effectué." };
 
   const now = new Date().toISOString();
-  if (!candidate.started_at) {
-    const db = await getDb();
-    await db.execute({
-      sql: "UPDATE candidates SET started_at = ? WHERE id = ? AND started_at IS NULL",
-      args: [now, candidate.id],
-    });
-    const fresh = await findCandidateByToken(token);
-    return { ok: true, startedAt: fresh?.started_at ?? now, serverNow: now };
+
+  if (candidate.started_at) {
+    if (!(await deviceMatches(token, candidate.device_id))) {
+      return { ok: false, error: DEVICE_MISMATCH_MESSAGE };
+    }
+    return { ok: true, startedAt: candidate.started_at, serverNow: now };
   }
-  return { ok: true, startedAt: candidate.started_at, serverNow: now };
+
+  const parsed = IdentitySchema.safeParse(identity);
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path[0];
+    return field === "phone"
+      ? { ok: false, error: "Indiquez un numéro de téléphone valide.", field: "phone" }
+      : { ok: false, error: "Indiquez votre nom et prénom.", field: "name" };
+  }
+  const phone = normalizePhone(parsed.data.phone);
+  if (!phone) return { ok: false, error: "Numéro de téléphone invalide.", field: "phone" };
+
+  const db = await getDb();
+  const dup = await db.execute({
+    sql: "SELECT id FROM candidates WHERE phone = ? AND id <> ?",
+    args: [phone, candidate.id],
+  });
+  if (dup.rows[0]) {
+    return {
+      ok: false,
+      error: "Ce numéro a déjà été utilisé pour passer le test. Une seule tentative est autorisée par candidat.",
+      field: "phone",
+    };
+  }
+
+  const deviceId = randomUUID();
+  const res = await db.execute({
+    sql: `UPDATE candidates SET name = ?, phone = ?, device_id = ?, started_at = ?
+          WHERE id = ? AND started_at IS NULL`,
+    args: [parsed.data.name.replace(/\s+/g, " "), phone, deviceId, now, candidate.id],
+  });
+  if (res.rowsAffected === 0) {
+    // Démarrage concurrent depuis un autre appareil : celui-ci perd.
+    return { ok: false, error: DEVICE_MISMATCH_MESSAGE };
+  }
+  await setDeviceCookie(token, deviceId);
+  return { ok: true, startedAt: now, serverNow: now };
 }
 
 const questionIds = QUESTIONS.map((q) => q.id) as [string, ...string[]];
@@ -62,6 +110,9 @@ export async function submitTest(token: string, payload: SubmitPayload): Promise
     return { ok: true, already: true };
   }
   if (!candidate.started_at) return { ok: false, error: "Le test n'a pas été démarré." };
+  if (!(await deviceMatches(token, candidate.device_id))) {
+    return { ok: false, error: DEVICE_MISMATCH_MESSAGE };
+  }
 
   const answers: Answers = {};
   for (const [k, v] of Object.entries(parsed.data.answers)) {

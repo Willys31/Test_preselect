@@ -1,16 +1,21 @@
 "use server";
 
-import { randomBytes, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { checkPassword, clearAdminCookie, requireAdmin, setAdminCookie } from "./auth";
 import { findCandidateById, findSubmissionByCandidate, getDb, type Candidate } from "./db";
 import { gradeSubmission } from "./grader";
-import { normalizePhone } from "./phone";
+import { generateLinks, parseEmails } from "./links";
 import { OPEN_IDS, type OpenQuestionId, type OpenScore } from "./test-content";
 
-export type FormState = { ok: boolean; message?: string; created?: Candidate[] } | null;
+export type FormState = {
+  ok: boolean;
+  message?: string;
+  created?: Candidate[];
+  existing?: Candidate[];
+  batch?: string | null;
+} | null;
 
 export async function login(_prev: FormState, formData: FormData): Promise<FormState> {
   const password = String(formData.get("password") ?? "");
@@ -26,72 +31,35 @@ export async function logout(): Promise<void> {
   redirect("/admin/login");
 }
 
-function newToken(): string {
-  return randomBytes(12).toString("base64url");
-}
-
-async function insertCandidate(name: string, phoneRaw: string): Promise<{ candidate?: Candidate; error?: string }> {
-  const cleanName = name.trim().replace(/\s+/g, " ");
-  if (cleanName.length < 2) return { error: `Nom invalide : « ${name} »` };
-  const phone = normalizePhone(phoneRaw);
-  if (!phone) return { error: `Numéro invalide : « ${phoneRaw} »` };
-
-  const db = await getDb();
-  const existing = await db.execute({ sql: "SELECT name FROM candidates WHERE phone = ?", args: [phone] });
-  if (existing.rows[0]) {
-    return { error: `Le numéro ${phone} est déjà enregistré (${String(existing.rows[0].name)}). Une seule tentative par numéro.` };
-  }
-  const candidate: Candidate = {
-    id: randomUUID(),
-    token: newToken(),
-    name: cleanName,
-    phone,
-    created_at: new Date().toISOString(),
-    started_at: null,
-    submitted_at: null,
-  };
-  await db.execute({
-    sql: "INSERT INTO candidates (id, token, name, phone, created_at) VALUES (?, ?, ?, ?, ?)",
-    args: [candidate.id, candidate.token, candidate.name, candidate.phone, candidate.created_at],
-  });
-  return { candidate };
-}
-
-export async function createCandidate(_prev: FormState, formData: FormData): Promise<FormState> {
+/**
+ * Génère des liens uniques depuis l'espace correcteur : soit un lien par email
+ * collé, soit un nombre de liens anonymes.
+ */
+export async function createLinks(_prev: FormState, formData: FormData): Promise<FormState> {
   await requireAdmin();
-  const res = await insertCandidate(String(formData.get("name") ?? ""), String(formData.get("phone") ?? ""));
-  if (res.error) return { ok: false, message: res.error };
-  revalidatePath("/admin");
-  return { ok: true, message: "Candidat ajouté.", created: res.candidate ? [res.candidate] : [] };
-}
+  const mode = String(formData.get("mode") ?? "emails");
+  const batch = String(formData.get("batch") ?? "").trim() || null;
 
-/** Import en masse : une ligne par candidat, « Nom ; Téléphone » (séparateur ; , ou tabulation). */
-export async function importCandidates(_prev: FormState, formData: FormData): Promise<FormState> {
-  await requireAdmin();
-  const raw = String(formData.get("lines") ?? "");
-  const lines = raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  if (lines.length === 0) return { ok: false, message: "Aucune ligne à importer." };
-
-  const created: Candidate[] = [];
-  const errors: string[] = [];
-  for (const line of lines) {
-    const parts = line.split(/[;,\t]/).map((p) => p.trim());
-    if (parts.length < 2) {
-      errors.push(`Ligne ignorée (format attendu « Nom ; Téléphone ») : ${line}`);
-      continue;
+  if (mode === "count") {
+    const count = Number(formData.get("count") ?? 0);
+    if (!Number.isInteger(count) || count < 1 || count > 5000) {
+      return { ok: false, message: "Indiquez un nombre de liens entre 1 et 5000." };
     }
-    const phone = parts[parts.length - 1];
-    const name = parts.slice(0, -1).join(" ");
-    const res = await insertCandidate(name, phone);
-    if (res.candidate) created.push(res.candidate);
-    else if (res.error) errors.push(res.error);
+    const res = await generateLinks({ count, batch });
+    revalidatePath("/admin");
+    return { ok: true, message: `${res.created.length} lien(s) anonyme(s) généré(s).`, created: res.created, batch };
   }
+
+  const { emails, ignored } = parseEmails(String(formData.get("emails") ?? ""));
+  if (emails.length === 0) {
+    return { ok: false, message: "Aucun email valide trouvé. Collez un email par ligne (ou une colonne de votre outil de mailing)." };
+  }
+  const res = await generateLinks({ emails, batch });
   revalidatePath("/admin");
-  const summary = `${created.length} candidat(s) ajouté(s)` + (errors.length ? `, ${errors.length} erreur(s) : ${errors.join(" | ")}` : ".");
-  return { ok: created.length > 0, message: summary, created };
+  const parts = [`${res.created.length} lien(s) créé(s)`];
+  if (res.existing.length) parts.push(`${res.existing.length} email(s) avaient déjà un lien (réutilisé)`);
+  if (ignored.length) parts.push(`${ignored.length} ligne(s) sans email ignorée(s)`);
+  return { ok: true, message: parts.join(" · ") + ".", created: res.created, existing: res.existing, batch };
 }
 
 export async function deleteCandidate(formData: FormData): Promise<void> {
@@ -109,7 +77,10 @@ export async function deleteCandidate(formData: FormData): Promise<void> {
   redirect("/admin");
 }
 
-/** Autorise une nouvelle tentative : efface la soumission et remet le chrono à zéro. */
+/**
+ * Déverrouille le lien (autre appareil) et, s'il y a lieu, efface la soumission :
+ * le candidat pourra repasser le test depuis n'importe quel appareil.
+ */
 export async function resetCandidate(formData: FormData): Promise<void> {
   await requireAdmin();
   const id = String(formData.get("id") ?? "");
@@ -117,7 +88,7 @@ export async function resetCandidate(formData: FormData): Promise<void> {
   await db.batch(
     [
       { sql: "DELETE FROM submissions WHERE candidate_id = ?", args: [id] },
-      { sql: "UPDATE candidates SET started_at = NULL, submitted_at = NULL WHERE id = ?", args: [id] },
+      { sql: "UPDATE candidates SET started_at = NULL, submitted_at = NULL, device_id = NULL WHERE id = ?", args: [id] },
     ],
     "write",
   );

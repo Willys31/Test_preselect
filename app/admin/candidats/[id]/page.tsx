@@ -46,19 +46,25 @@ export default async function CandidateDetailPage({ params }: { params: Promise<
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link href="/admin" className="text-sm text-zinc-500 hover:underline">← Retour à la liste</Link>
-          <h1 className="mt-1 text-2xl font-bold text-zinc-900">{candidate.name}</h1>
-          <p className="text-sm text-zinc-600">{formatPhone(candidate.phone)}</p>
+          <h1 className="mt-1 text-2xl font-bold text-zinc-900">
+            {candidate.name ?? candidate.email ?? "Lien anonyme"}
+          </h1>
+          <p className="text-sm text-zinc-600">
+            {candidate.phone ? formatPhone(candidate.phone) : "Numéro non encore déclaré"}
+            {candidate.email && <span> · envoyé à {candidate.email}</span>}
+            {candidate.batch && <span> · lot « {candidate.batch} »</span>}
+          </p>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
             <span className="font-mono">{link}</span>
             <CopyLinkButton text={link} />
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {submission && (
+          {candidate.started_at && (
             <form action={resetCandidate}>
               <input type="hidden" name="id" value={candidate.id} />
               <button className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm text-amber-900 hover:bg-amber-100">
-                Autoriser une nouvelle tentative
+                {submission ? "Autoriser une nouvelle tentative" : "Déverrouiller le lien"}
               </button>
             </form>
           )}
@@ -74,7 +80,7 @@ export default async function CandidateDetailPage({ params }: { params: Promise<
       {!submission || !result ? (
         <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-sm text-zinc-600 shadow-sm">
           {candidate.started_at
-            ? `Test démarré le ${new Date(candidate.started_at).toLocaleString("fr-FR")} — en attente de la soumission.`
+            ? `Test démarré le ${new Date(candidate.started_at).toLocaleString("fr-FR")} — lien verrouillé sur l'appareil du candidat, en attente de la soumission. Si le candidat a changé d'appareil, utilisez « Déverrouiller le lien ».`
             : "Le candidat n'a pas encore ouvert son lien."}
         </div>
       ) : (
