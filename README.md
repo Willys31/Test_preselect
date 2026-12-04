@@ -10,6 +10,7 @@ document de référence, et le correcteur retrouve notes, alertes et décision d
 
 **Côté candidat** (`/t/<lien-unique>`)
 - Date limite affichée dans les consignes ; passé ce délai, le lien affiche « Test clos ».
+- Quota de recrutement (120 personnes par défaut) : dès que ce nombre de candidats retenus est atteint, le lien affiche « Test clos » et aucun test ne peut plus être commencé ; les consignes préviennent que les places sont limitées.
 - Lien unique reçu par email ; le candidat saisit lui-même son nom et son numéro de téléphone au démarrage.
 - Une seule tentative par numéro de téléphone : un numéro déjà utilisé sur un autre lien est refusé.
 - Dès le démarrage, le lien est verrouillé sur l'appareil et le navigateur du candidat (cookie signé) : transféré à
@@ -24,6 +25,7 @@ document de référence, et le correcteur retrouve notes, alertes et décision d
 - Génération des liens uniques depuis une liste d'emails collée (un lien par email, un email déjà connu garde son lien)
   ou en liens anonymes (N liens sans email), regroupés par lot, puis export CSV `email;lien;lot` pour l'outil de mailing.
 - Date limite du test réglable (heure d'Abidjan) : après cette heure, les liens non ouverts affichent « Test clos » et le démarrage est refusé côté serveur ; un test commencé avant la limite peut être terminé.
+- Places à pourvoir réglables (120 par défaut, ou aucun quota) : compteur de retenus et barre de progression ; au quota atteint, le démarrage est refusé côté serveur, les tests en cours peuvent être terminés. Le compte suit les décisions actuelles (IA puis notes manuelles).
 - Tableau des candidats : email d'envoi et lot, nom et numéro déclarés, statut (non ouvert / en cours et verrouillé / rendu), score QCM, score des ouvertes, total, décision (seuils du document), alertes (Q4 éliminatoire, Q5 forte), sorties d'onglet, envoi automatique, hors délai.
 - Fiche candidat : copie complète, avis IA par question ouverte avec justification, notation manuelle qui prime sur l'IA, relance de la notation IA, déverrouillage du lien ou nouvelle tentative, suppression.
 - Export CSV des résultats et CSV des liens (compatibles Excel), filtrables par lot.

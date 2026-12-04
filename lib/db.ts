@@ -241,6 +241,13 @@ export async function listBatches(): Promise<{ batch: string; count: number }[]>
   return res.rows.map((r) => ({ batch: str((r as Row).batch), count: Number((r as Row).n ?? 0) }));
 }
 
+/** Toutes les copies rendues (sans les candidats), pour les comptages globaux. */
+export async function listSubmissions(): Promise<Submission[]> {
+  const db = await getDb();
+  const res = await db.execute("SELECT * FROM submissions");
+  return res.rows.map((r) => rowToSubmission(r as Row));
+}
+
 export async function listCandidatesWithSubmissions(): Promise<
   { candidate: Candidate; submission: Submission | null }[]
 > {

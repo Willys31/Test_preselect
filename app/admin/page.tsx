@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CopyLinkButton } from "@/components/CopyLinkButton";
 import { DeadlineForm } from "@/components/DeadlineForm";
+import { QuotaForm } from "@/components/QuotaForm";
 import { ImportLinksForm } from "@/components/ImportLinksForm";
 import { requireAdmin } from "@/lib/auth";
 import { getBaseUrl } from "@/lib/base-url";
@@ -8,6 +9,7 @@ import { listBatches, listCandidatesWithSubmissions } from "@/lib/db";
 import { getClosesAt } from "@/lib/deadline";
 import { hasApiKey } from "@/lib/grader";
 import { formatPhone } from "@/lib/phone";
+import { getQuota, isQuotaReached } from "@/lib/quota";
 import { computeResult } from "@/lib/results";
 import { DECISION_LABEL, formatScore, type Alert, type DecisionCode } from "@/lib/test-content";
 
@@ -40,15 +42,19 @@ export default async function AdminPage({
   const filter: Filter = FILTERS.includes(filtre as Filter) ? (filtre as Filter) : "tous";
   const sort: Sort = SORTS.includes(tri as Sort) ? (tri as Sort) : "note";
 
-  const [allRows, batches, baseUrl, closesAt] = await Promise.all([
+  const [allRows, batches, baseUrl, closesAt, quota] = await Promise.all([
     listCandidatesWithSubmissions(),
     listBatches(),
     getBaseUrl(),
     getClosesAt(),
+    getQuota(),
   ]);
   const aiReady = hasApiKey();
 
   const withResult = allRows.map((r) => ({ ...r, result: r.submission ? computeResult(r.submission) : null }));
+  // Quota global (tous lots) : nombre de retenus comparé au nombre de places.
+  const retainedTotal = withResult.filter((r) => r.result?.decision?.code === "retenu").length;
+  const quotaStatus = { quota, retained: retainedTotal, reached: isQuotaReached(quota, retainedTotal) };
   const filtered = withResult
     .filter((r) => !lot || r.candidate.batch === lot)
     .filter((r) => {
@@ -110,7 +116,10 @@ export default async function AdminPage({
         </div>
       )}
 
-      <DeadlineForm closesAt={closesAt} />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <DeadlineForm closesAt={closesAt} />
+        <QuotaForm status={quotaStatus} />
+      </div>
 
       <ImportLinksForm baseUrl={baseUrl} />
 

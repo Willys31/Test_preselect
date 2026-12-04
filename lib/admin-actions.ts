@@ -8,6 +8,7 @@ import { findCandidateById, findSubmissionByCandidate, getDb, type Candidate } f
 import { localInputToIso, saveClosesAt } from "./deadline";
 import { gradeSubmission } from "./grader";
 import { generateLinks, parseEmails } from "./links";
+import { saveQuota } from "./quota";
 import { OPEN_IDS, type OpenQuestionId, type OpenScore } from "./test-content";
 
 export type FormState = {
@@ -72,6 +73,19 @@ export async function saveDeadline(formData: FormData): Promise<void> {
   } else {
     const iso = localInputToIso(String(formData.get("closesAt") ?? ""));
     if (iso) await saveClosesAt(iso);
+  }
+  revalidatePath("/admin");
+}
+
+/** Enregistre (ou retire) le nombre de personnes à recruter ; atteint, il bloque les nouveaux démarrages. */
+export async function saveQuotaSetting(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const action = String(formData.get("action") ?? "save");
+  if (action === "clear") {
+    await saveQuota(null);
+  } else {
+    const n = Number(String(formData.get("quota") ?? "").trim());
+    if (Number.isInteger(n) && n >= 1 && n <= 100000) await saveQuota(n);
   }
   revalidatePath("/admin");
 }

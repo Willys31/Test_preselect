@@ -8,6 +8,7 @@ import { findCandidateByToken, findSubmissionByCandidate, getDb } from "./db";
 import { formatClosesAt, getClosesAt, isClosed } from "./deadline";
 import { gradeSubmission } from "./grader";
 import { normalizePhone } from "./phone";
+import { getQuotaStatus, QUOTA_REACHED_MESSAGE } from "./quota";
 import {
   detectMcqAlerts,
   GRACE_SECONDS,
@@ -51,6 +52,10 @@ export async function startTest(token: string, identity: { name: string; phone: 
   const closesAt = await getClosesAt();
   if (isClosed(closesAt)) {
     return { ok: false, error: `Le test est clos depuis le ${formatClosesAt(closesAt!)}. Il n'est plus possible de le commencer.` };
+  }
+  // Règle ultime : plus aucun démarrage une fois le nombre de personnes à recruter atteint.
+  if ((await getQuotaStatus()).reached) {
+    return { ok: false, error: QUOTA_REACHED_MESSAGE };
   }
 
   const parsed = IdentitySchema.safeParse(identity);

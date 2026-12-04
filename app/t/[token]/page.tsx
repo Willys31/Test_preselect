@@ -3,6 +3,7 @@ import { TestRunner } from "@/components/TestRunner";
 import { deviceMatches } from "@/lib/auth";
 import { findCandidateByToken } from "@/lib/db";
 import { formatClosesAt, getClosesAt, isClosed } from "@/lib/deadline";
+import { getQuotaStatus } from "@/lib/quota";
 import { TEST_SUBTITLE, TEST_TITLE } from "@/lib/test-content";
 
 export const metadata: Metadata = {
@@ -12,7 +13,7 @@ export const metadata: Metadata = {
 
 export default async function CandidatePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const [candidate, closesAt] = await Promise.all([findCandidateByToken(token), getClosesAt()]);
+  const [candidate, closesAt, quota] = await Promise.all([findCandidateByToken(token), getClosesAt(), getQuotaStatus()]);
 
   if (!candidate) {
     return (
@@ -46,6 +47,17 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
     );
   }
 
+  if (!candidate.started_at && quota.reached) {
+    return (
+      <Shell>
+        <Notice tone="neutral" title="Test clos">
+          La phase de présélection est close : le nombre de profils recherchés a été atteint. Il n&apos;est plus
+          possible de commencer le test. Pour toute question, contactez le recruteur.
+        </Notice>
+      </Shell>
+    );
+  }
+
   if (candidate.started_at && !(await deviceMatches(token, candidate.device_id))) {
     return (
       <Shell>
@@ -66,6 +78,7 @@ export default async function CandidatePage({ params }: { params: Promise<{ toke
         initialStartedAt={candidate.started_at}
         serverNow={new Date().toISOString()}
         closesAtLabel={closesAt ? formatClosesAt(closesAt) : null}
+        limitedPlaces={quota.quota !== null}
       />
     </Shell>
   );
