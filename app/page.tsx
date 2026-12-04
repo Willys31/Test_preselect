@@ -4,7 +4,7 @@ import { TEST_SUBTITLE, TEST_TITLE } from "@/lib/test-content";
 export default function Home() {
   return (
     <main className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center px-4 py-16 text-center">
-      <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Elite Experience × Groupe Zino</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Elite Experience</p>
       <h1 className="mt-2 text-2xl font-bold text-zinc-900">{TEST_TITLE}</h1>
       <p className="mt-2 text-sm text-zinc-500">{TEST_SUBTITLE}</p>
       <div className="mt-8 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">

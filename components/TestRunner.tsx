@@ -320,8 +320,7 @@ export function TestRunner({ token, candidateName, initialStartedAt, serverNow, 
           <h2 className="mt-4 text-xl font-semibold text-zinc-900">Merci {name || candidateName || ""} !</h2>
           <p className="mt-2 text-zinc-700">
             Vos réponses ont bien été enregistrées
-            {autoSubmitted ? " (envoi automatique)" : ""}. L&apos;équipe de recrutement d&apos;Elite Experience et du
-            Groupe Zino étudiera votre test et vous recontactera par téléphone ou WhatsApp.
+            {autoSubmitted ? " (envoi automatique)" : ""}. L&apos;équipe de recrutement d&apos;Elite Experience étudiera votre test et vous recontactera par téléphone ou WhatsApp.
           </p>
           <p className="mt-4 text-sm text-zinc-500">Vous pouvez fermer cette page.</p>
         </div>

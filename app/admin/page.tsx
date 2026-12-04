@@ -9,7 +9,7 @@ import { getClosesAt } from "@/lib/deadline";
 import { hasApiKey } from "@/lib/grader";
 import { formatPhone } from "@/lib/phone";
 import { computeResult } from "@/lib/results";
-import { DECISION_LABEL, formatScore, type DecisionCode } from "@/lib/test-content";
+import { DECISION_LABEL, formatScore, type Alert, type DecisionCode } from "@/lib/test-content";
 
 export const dynamic = "force-dynamic";
 
@@ -237,18 +237,7 @@ export default async function AdminPage({
                         )}
                       </td>
                       <td className="px-4 py-3 text-xs">
-                        {result && result.alerts.length > 0 ? (
-                          <ul className="space-y-0.5">
-                            {result.alerts.map((a, i) => (
-                              <li key={i} className={a.level === "eliminatoire" ? "text-red-700" : a.level === "forte" ? "text-amber-700" : "text-zinc-600"}>
-                                {a.level === "eliminatoire" ? "⛔" : a.level === "forte" ? "⚠️" : "ℹ️"} {a.message}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : null}
-                        {submission && submission.tab_switches > 0 && (
-                          <div className="text-zinc-600">🪟 {submission.tab_switches} sortie(s) d&apos;onglet</div>
-                        )}
+                        <AlertBadges alerts={result?.alerts ?? []} tabSwitches={submission?.tab_switches ?? 0} />
                       </td>
                       <td className="px-4 py-3">
                         {!submission ? (
@@ -267,6 +256,64 @@ export default async function AdminPage({
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+/**
+ * Résumé des alertes sur une seule ligne : une pastille par type, le détail
+ * complet apparaît au survol (et reste lisible dans la fiche du candidat).
+ */
+function AlertBadges({ alerts, tabSwitches }: { alerts: Alert[]; tabSwitches: number }) {
+  const elim = alerts.filter((a) => a.level === "eliminatoire");
+  const forte = alerts.filter((a) => a.level === "forte");
+  const info = alerts.filter((a) => a.level === "info");
+  const badges: { key: string; icon: string; label: string; title: string; className: string }[] = [];
+  if (elim.length) {
+    badges.push({
+      key: "elim",
+      icon: "⛔",
+      label: elim.map((a) => a.questionId.toUpperCase()).join(" "),
+      title: elim.map((a) => a.message).join("\n"),
+      className: "bg-red-100 text-red-800",
+    });
+  }
+  if (forte.length) {
+    badges.push({
+      key: "forte",
+      icon: "⚠️",
+      label: forte.map((a) => a.questionId.toUpperCase()).join(" "),
+      title: forte.map((a) => a.message).join("\n"),
+      className: "bg-amber-100 text-amber-800",
+    });
+  }
+  if (info.length) {
+    badges.push({
+      key: "info",
+      icon: "ℹ️",
+      label: `IA ×${info.length}`,
+      title: info.map((a) => a.message).join("\n"),
+      className: "bg-zinc-100 text-zinc-700",
+    });
+  }
+  if (tabSwitches > 0) {
+    badges.push({
+      key: "tabs",
+      icon: "🪟",
+      label: String(tabSwitches),
+      title: `${tabSwitches} sortie(s) d'onglet pendant le test`,
+      className: "bg-zinc-100 text-zinc-700",
+    });
+  }
+  if (badges.length === 0) return <span className="text-zinc-400">—</span>;
+  return (
+    <div className="flex flex-nowrap items-center gap-1 whitespace-nowrap">
+      {badges.map((b) => (
+        <span key={b.key} title={b.title} className={`inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 font-medium ${b.className}`}>
+          <span aria-hidden>{b.icon}</span>
+          {b.label}
+        </span>
+      ))}
     </div>
   );
 }

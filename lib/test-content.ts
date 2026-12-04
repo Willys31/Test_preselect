@@ -4,9 +4,9 @@
  * depuis le document de référence.
  */
 
-export const TEST_TITLE = "Test de présélection — Formation en alternance Vente BtoC";
+export const TEST_TITLE = "Test de présélection — Formation en alternance";
 export const TEST_SUBTITLE =
-  "Formation théorique : Elite Experience | Alternance pratique : Groupe Zino (Abidjan)";
+  "Formation théorique : Elite Experience | Alternance pratique";
 
 /** Durée du test en secondes (10 minutes). */
 export const TEST_DURATION_SECONDS = 10 * 60;
