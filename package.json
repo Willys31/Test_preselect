@@ -7,11 +7,14 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "liens": "tsx --env-file-if-exists=.env.local scripts/generer-liens.ts"
+    "liens": "tsx --env-file-if-exists=.env.local scripts/generer-liens.ts",
+    "db:check": "tsx --env-file-if-exists=.env.local scripts/verifier-db.ts",
+    "envoyer": "tsx --env-file-if-exists=.env.local scripts/envoyer-invitations.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
     "next": "16.5.0",
+    "nodemailer": "^10.6.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "^4.6.7"
@@ -19,6 +22,7 @@
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10",

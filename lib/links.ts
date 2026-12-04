@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { getDb, rowToCandidate, type Candidate } from "./db";
+import { getDb, rowToCandidate, type Candidate, type Row } from "./db";
 
 /**
  * Génération de liens uniques (sans nom ni téléphone), partagée par le script
@@ -80,11 +80,45 @@ export async function generateLinks(options: {
   }
 }
 
+/** Un destinataire du fichier d'invitation : email + nom affiché dans l'email. */
+export type Recipient = { email: string; name: string | null };
+
+/**
+ * Trouve ou crée le lien d'un destinataire. Deux personnes différentes qui partagent
+ * un email (famille, cybercafé) reçoivent chacune leur lien ; la même personne listée
+ * deux fois garde un seul lien.
+ */
+export async function ensureLinkFor(recipient: Recipient, batch: string | null): Promise<{ candidate: Candidate; created: boolean }> {
+  const db = await getDb();
+  const email = recipient.email.trim().toLowerCase();
+  const name = recipient.name?.replace(/\s+/g, " ").trim() || null;
+  const found = await db.execute({ sql: "SELECT * FROM candidates WHERE email = ? ORDER BY created_at", args: [email] });
+  const all = found.rows.map((r) => rowToCandidate(r as Row));
+  const match =
+    all.find((c) => (c.invite_name ?? "").toLowerCase() === (name ?? "").toLowerCase()) ??
+    (name ? all.find((c) => c.invite_name === null) : all[0]);
+  if (match) {
+    if (name && match.invite_name === null) {
+      await db.execute({ sql: "UPDATE candidates SET invite_name = ? WHERE id = ?", args: [name, match.id] });
+      match.invite_name = name;
+    }
+    return { candidate: match, created: false };
+  }
+  const candidate = { ...blank(email, batch, new Date().toISOString()), invite_name: name };
+  await db.execute({
+    sql: "INSERT INTO candidates (id, token, email, invite_name, batch, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    args: [candidate.id, candidate.token, candidate.email, candidate.invite_name, candidate.batch, candidate.created_at],
+  });
+  return { candidate, created: true };
+}
+
 function blank(email: string | null, batch: string | null, createdAt: string): Candidate {
   return {
     id: randomUUID(),
     token: newToken(),
     email,
+    invite_name: null,
+    invited_at: null,
     batch,
     name: null,
     phone: null,

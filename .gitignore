@@ -45,4 +45,9 @@ next-env.d.ts
 .claude
 # CSV de liens generes par le script (contiennent des emails de candidats)
 /liens-*.csv
+/envois-*.csv
+/candidats*.csv
+/candidatures*.csv
 
+.vercel
+.env*

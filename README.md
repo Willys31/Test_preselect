@@ -46,6 +46,8 @@ Copier `.env.example` vers `.env.local` et renseigner :
 | `DEEPSEEK_MODEL` | Facultatif, modèle utilisé (`deepseek-chat` par défaut) |
 | `DEEPSEEK_BASE_URL` | Facultatif, URL de l'API (`https://api.deepseek.com` par défaut) |
 | `APP_URL` | URL publique de l'application, utilisée pour générer les liens candidats |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Serveur d'envoi de la boîte de l'entreprise (emails d'invitation) |
+| `MAIL_FROM`, `MAIL_FROM_NAME` | Adresse et nom d'expéditeur des invitations |
 
 ### Base de données
 
@@ -94,6 +96,43 @@ Relancer le script avec le même fichier ne crée pas de doublon : un email déj
 **Depuis l'espace correcteur** : bloc « Générer des liens uniques » en haut de `/admin`, puis bouton
 « Télécharger le CSV ».
 
+## Envoyer les invitations par email
+
+`npm run envoyer` lit le fichier CSV des candidats admis (colonnes E-mail, Nom, Prénoms reconnues
+automatiquement, séparateur `;` ou `,`), crée le lien unique de chaque personne dans la base et lui envoie
+l'email d'invitation depuis la boîte de l'entreprise, via SMTP. Le texte de l'email est dans
+`lib/invitation-email.ts` ; la date limite affichée est celle réglée dans l'espace correcteur.
+
+1. Renseigner dans `.env.local` : `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`,
+   `MAIL_FROM_NAME`, et `APP_URL` = l'URL publique (les liens envoyés pointent dessus).
+2. Simuler, sans rien envoyer ni créer :
+
+   ```powershell
+   npm run envoyer -- --fichier candidats.csv --simuler
+   ```
+
+3. S'envoyer un email d'exemple (lien factice, aucun candidat contacté) :
+
+   ```powershell
+   npm run envoyer -- --fichier candidats.csv --test votre@adresse.com
+   ```
+
+4. Envoi réel, par exemple d'abord aux 20 premiers puis à tous :
+
+   ```powershell
+   npm run envoyer -- --fichier candidats.csv --lot "Vague 1" --limite 20
+   ```
+
+   ```powershell
+   npm run envoyer -- --fichier candidats.csv --lot "Vague 1"
+   ```
+
+Chaque envoi est noté en base (« ✉️ envoyé le … » dans l'espace correcteur) : relancer la commande
+n'envoie qu'aux personnes qui n'ont pas encore reçu l'email, ce qui permet de reprendre après une coupure
+ou de réessayer les échecs. Un journal `envois-<date>.csv` (email, lien, statut, erreur) est écrit à la fin.
+La même personne listée deux fois reçoit un seul email ; deux personnes différentes qui partagent un email
+reçoivent chacune leur lien. Une pause de 1,5 s sépare les envois (`--delai` pour l'ajuster).
+
 **Dans l'outil de mailing** (Brevo, Mailchimp, Sendinblue…) : importer le CSV comme contacts avec un attribut
 personnalisé `lien`, puis insérer la variable correspondante dans le modèle d'email (par exemple `{{ contact.LIEN }}`
 dans Brevo). Chaque candidat reçoit ainsi son propre lien.
@@ -119,12 +158,32 @@ Sans clé API, les soumissions sont enregistrées normalement et les questions o
 Une réponse C ou D à la question 4 déclenche une alerte éliminatoire : la décision passe à « Non retenu »
 quel que soit le score. Une réponse A à la question 5 déclenche une alerte forte, signalée mais non éliminatoire.
 
-## Mise en production
+## Mise en production (Vercel + Turso)
 
-1. Créer une base Turso (https://turso.tech) et renseigner `DATABASE_URL` et `DATABASE_AUTH_TOKEN`, ou appliquer la migration Supabase décrite plus haut.
-2. Déployer sur Vercel (ou tout hébergeur Node.js) avec les variables d'environnement ci-dessus et `APP_URL` = l'URL publique.
-3. Vérifier qu'un lien candidat s'ouvre correctement sur mobile avant d'envoyer la première vague, et envoyer d'abord
+Le fichier SQLite local ne fonctionne pas sur Vercel (système de fichiers en lecture seule et éphémère) :
+en production, la base est hébergée sur Turso, qui parle le même SQLite. Aucun changement de code.
+
+1. **Créer la base Turso** sur https://turso.tech : *Create Database*, région proche (par exemple `fra` ou `lhr`).
+   Récupérer l'URL `libsql://<nom>-<org>.turso.io` et créer un jeton (*Generate Token*, lecture-écriture).
+2. **Tester en local** : mettre ces deux valeurs dans `.env.local` (`DATABASE_URL`, `DATABASE_AUTH_TOKEN`) puis :
+
+   ```powershell
+   npm run db:check
+   ```
+
+   Le script se connecte, crée les tables si besoin et affiche le nombre de liens et de tests.
+3. **Variables sur Vercel** (*Project > Settings > Environment Variables*, environnement Production) :
+   `ADMIN_PASSWORD`, `SESSION_SECRET`, `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, `DEEPSEEK_API_KEY`,
+   `APP_URL` (l'URL publique Vercel, sans `/` final). Sans guillemets ni espace en fin de valeur.
+4. **Redéployer** après tout ajout ou changement de variable (*Deployments > ⋯ > Redeploy*) : Vercel n'injecte
+   les variables que dans les déploiements lancés ensuite.
+5. Se connecter à `/admin`, fixer la date limite, générer les liens (depuis l'admin ou avec `npm run liens`,
+   `.env.local` pointant alors sur Turso pour que les liens soient créés dans la base de production).
+6. Vérifier qu'un lien candidat s'ouvre correctement sur mobile avant d'envoyer la première vague, et envoyer d'abord
    un lien de test à sa propre adresse depuis l'outil de mailing pour contrôler la variable `lien`.
+
+Les données de test locales (fichier `data/preselect.db`) ne sont pas copiées vers Turso : la base de production
+démarre vide.
 
 Le contenu du test (questions, corrigé, grille des ouvertes, seuils, durée, nombre de sorties d'onglet tolérées)
 est centralisé dans `lib/test-content.ts`.

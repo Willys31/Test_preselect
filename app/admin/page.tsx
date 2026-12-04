@@ -179,6 +179,7 @@ export default async function AdminPage({
                         <Link href={`/admin/candidats/${candidate.id}`} className="text-zinc-900 hover:underline">
                           {candidate.email ?? <span className="italic text-zinc-400">lien anonyme</span>}
                         </Link>
+                        {candidate.invite_name && <div className="text-xs text-zinc-500">{candidate.invite_name}</div>}
                         {candidate.batch && <div className="text-xs text-zinc-400">{candidate.batch}</div>}
                       </td>
                       <td className="px-4 py-3">
@@ -209,7 +210,14 @@ export default async function AdminPage({
                             <div className="mt-1 text-xs text-zinc-500">🔒 verrouillé sur son appareil</div>
                           </div>
                         ) : (
-                          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700">Non ouvert</span>
+                          <div>
+                            <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700">Non ouvert</span>
+                            {candidate.invited_at && (
+                              <div className="mt-1 text-xs text-zinc-500">
+                                ✉️ envoyé le {new Date(candidate.invited_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td className="px-4 py-3 text-center font-medium">{result ? formatScore(result.mcqScore) : "—"}</td>

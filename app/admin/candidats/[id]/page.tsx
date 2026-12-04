@@ -47,11 +47,12 @@ export default async function CandidateDetailPage({ params }: { params: Promise<
         <div>
           <Link href="/admin" className="text-sm text-zinc-500 hover:underline">← Retour à la liste</Link>
           <h1 className="mt-1 text-2xl font-bold text-zinc-900">
-            {candidate.name ?? candidate.email ?? "Lien anonyme"}
+            {candidate.name ?? candidate.invite_name ?? candidate.email ?? "Lien anonyme"}
           </h1>
           <p className="text-sm text-zinc-600">
             {candidate.phone ? formatPhone(candidate.phone) : "Numéro non encore déclaré"}
             {candidate.email && <span> · envoyé à {candidate.email}</span>}
+            {candidate.invited_at && <span> · email d&apos;invitation du {new Date(candidate.invited_at).toLocaleDateString("fr-FR")}</span>}
             {candidate.batch && <span> · lot « {candidate.batch} »</span>}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-500">

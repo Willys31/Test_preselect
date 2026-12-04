@@ -51,7 +51,16 @@ async function connect(): Promise<Client> {
     CREATE INDEX IF NOT EXISTS idx_candidates_created ON candidates(created_at);
     CREATE INDEX IF NOT EXISTS idx_candidates_email ON candidates(email);
   `);
+  await migrate(client);
   return client;
+}
+
+/** Ajoute les colonnes apparues après la création initiale des tables. */
+async function migrate(client: Client): Promise<void> {
+  const info = await client.execute("PRAGMA table_info(candidates)");
+  const cols = new Set(info.rows.map((r) => String((r as Row).name)));
+  if (!cols.has("invite_name")) await client.execute("ALTER TABLE candidates ADD COLUMN invite_name TEXT");
+  if (!cols.has("invited_at")) await client.execute("ALTER TABLE candidates ADD COLUMN invited_at TEXT");
 }
 
 export function getDb(): Promise<Client> {
@@ -64,11 +73,24 @@ export function getDb(): Promise<Client> {
   return globalThis.__preselectDb;
 }
 
+/** Ferme la connexion (scripts en ligne de commande, surtout avec Turso). */
+export async function closeDb(): Promise<void> {
+  const pending = globalThis.__preselectDb;
+  globalThis.__preselectDb = undefined;
+  if (!pending) return;
+  const client = await pending.catch(() => null);
+  client?.close();
+}
+
 export type Candidate = {
   id: string;
   token: string;
   /** Email auquel le lien a été envoyé (null pour un lien anonyme). */
   email: string | null;
+  /** Nom du destinataire tel qu'il figure dans le fichier d'invitation (null si inconnu). */
+  invite_name: string | null;
+  /** Date d'envoi de l'email d'invitation (null tant qu'il n'a pas été envoyé). */
+  invited_at: string | null;
   /** Lot de génération (ex. « Vague 1 »). */
   batch: string | null;
   /** Nom déclaré par le candidat au démarrage du test. */
@@ -123,6 +145,8 @@ export function rowToCandidate(r: Row): Candidate {
     id: str(r.id),
     token: str(r.token),
     email: strOrNull(r.email),
+    invite_name: strOrNull(r.invite_name),
+    invited_at: strOrNull(r.invited_at),
     batch: strOrNull(r.batch),
     name: strOrNull(r.name),
     phone: strOrNull(r.phone),
@@ -150,6 +174,11 @@ export function rowToSubmission(r: Row): Submission {
     late: Number(r.late ?? 0) === 1,
     created_at: str(r.created_at),
   };
+}
+
+export async function markInvited(id: string, at: string): Promise<void> {
+  const db = await getDb();
+  await db.execute({ sql: "UPDATE candidates SET invited_at = ? WHERE id = ?", args: [at, id] });
 }
 
 /** Réglages globaux (ex. date limite du test), stockés en clé/valeur. */
