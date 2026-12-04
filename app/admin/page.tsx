@@ -19,18 +19,26 @@ const DECISION_STYLE: Record<DecisionCode, string> = {
   non_retenu: "bg-red-100 text-red-800",
 };
 
-type Filter = "tous" | "rendus" | "en_cours" | "invites";
+const FILTERS = ["tous", "rendus", "retenus", "attente", "non_retenus", "en_cours", "invites"] as const;
+type Filter = (typeof FILTERS)[number];
+const SORTS = ["note", "recents"] as const;
+type Sort = (typeof SORTS)[number];
+const PAGE_SIZE = 50;
+
+/** Poids des alertes pour le tri : une éliminatoire pèse plus que dix fortes, une forte plus que dix infos. */
+function alertWeight(alerts: { level: string }[]): number {
+  return alerts.reduce((n, a) => n + (a.level === "eliminatoire" ? 100 : a.level === "forte" ? 10 : 1), 0);
+}
 
 export default async function AdminPage({
   searchParams,
 }: {
-  searchParams: Promise<{ lot?: string; filtre?: string }>;
+  searchParams: Promise<{ lot?: string; filtre?: string; tri?: string; page?: string }>;
 }) {
   await requireAdmin();
-  const { lot, filtre } = await searchParams;
-  const filter: Filter = (["tous", "rendus", "en_cours", "invites"] as const).includes(filtre as Filter)
-    ? (filtre as Filter)
-    : "tous";
+  const { lot, filtre, tri, page: pageParam } = await searchParams;
+  const filter: Filter = FILTERS.includes(filtre as Filter) ? (filtre as Filter) : "tous";
+  const sort: Sort = SORTS.includes(tri as Sort) ? (tri as Sort) : "note";
 
   const [allRows, batches, baseUrl, closesAt] = await Promise.all([
     listCandidatesWithSubmissions(),
@@ -40,14 +48,39 @@ export default async function AdminPage({
   ]);
   const aiReady = hasApiKey();
 
-  const rows = allRows
+  const withResult = allRows.map((r) => ({ ...r, result: r.submission ? computeResult(r.submission) : null }));
+  const filtered = withResult
     .filter((r) => !lot || r.candidate.batch === lot)
     .filter((r) => {
       if (filter === "rendus") return Boolean(r.submission);
+      if (filter === "retenus") return r.result?.decision?.code === "retenu";
+      if (filter === "attente") return r.result?.decision?.code === "attente";
+      if (filter === "non_retenus") return r.result?.decision?.code === "non_retenu";
       if (filter === "en_cours") return !r.submission && Boolean(r.candidate.started_at);
       if (filter === "invites") return !r.candidate.started_at;
       return true;
     });
+
+  // Tri « note » : tests rendus d'abord, meilleure note puis moins d'alertes ; les autres ensuite, plus récents en tête.
+  const sorted = [...filtered].sort((a, b) => {
+    if (sort === "note") {
+      const sa = a.result?.total ?? a.result?.mcqScore ?? -1;
+      const sb = b.result?.total ?? b.result?.mcqScore ?? -1;
+      if (Boolean(a.submission) !== Boolean(b.submission)) return a.submission ? -1 : 1;
+      if (sb !== sa) return sb - sa;
+      const wa = alertWeight(a.result?.alerts ?? []);
+      const wb = alertWeight(b.result?.alerts ?? []);
+      if (wa !== wb) return wa - wb;
+      return (a.submission?.tab_switches ?? 0) - (b.submission?.tab_switches ?? 0);
+    }
+    const da = a.submission?.created_at ?? a.candidate.started_at ?? a.candidate.created_at;
+    const db = b.submission?.created_at ?? b.candidate.started_at ?? b.candidate.created_at;
+    return db.localeCompare(da);
+  });
+
+  const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const page = Math.min(totalPages, Math.max(1, Number(pageParam) || 1));
+  const rows = sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   const scoped = allRows.filter((r) => !lot || r.candidate.batch === lot);
   const submitted = scoped.filter((r) => r.submission);
@@ -60,7 +93,8 @@ export default async function AdminPage({
 
   const qs = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
-    const merged = { lot, filtre: filter === "tous" ? undefined : filter, ...patch };
+    // Tout changement de filtre, de lot ou de tri ramène à la première page.
+    const merged = { lot, filtre: filter === "tous" ? undefined : filter, tri: sort === "note" ? undefined : sort, page: undefined, ...patch };
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
     const s = p.toString();
     return s ? `/admin?${s}` : "/admin";
@@ -113,6 +147,9 @@ export default async function AdminPage({
             [
               ["tous", "Tous"],
               ["rendus", "Rendus"],
+              ["retenus", `Retenus (${counts.retenu})`],
+              ["attente", `Liste d'attente (${counts.attente})`],
+              ["non_retenus", `Non retenus (${counts.non_retenu})`],
               ["en_cours", "En cours"],
               ["invites", "Non ouverts"],
             ] as const
@@ -145,6 +182,21 @@ export default async function AdminPage({
               ))}
             </>
           )}
+          <span className="ml-auto text-zinc-500">Tri :</span>
+          {(
+            [
+              ["note", "Meilleure note, moins d'alertes"],
+              ["recents", "Plus récents"],
+            ] as const
+          ).map(([key, label]) => (
+            <Link
+              key={key}
+              href={qs({ tri: key === "note" ? undefined : key })}
+              className={`rounded-full px-2.5 py-1 ${sort === key ? "bg-emerald-700 text-white" : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"}`}
+            >
+              {label}
+            </Link>
+          ))}
         </div>
 
         {rows.length === 0 ? (
@@ -170,9 +222,8 @@ export default async function AdminPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {rows.map(({ candidate, submission }) => {
+                {rows.map(({ candidate, submission, result }) => {
                   const link = `${baseUrl}/t/${candidate.token}`;
-                  const result = submission ? computeResult(submission) : null;
                   return (
                     <tr key={candidate.id} className="align-top hover:bg-zinc-50/60">
                       <td className="px-4 py-3">
@@ -180,6 +231,7 @@ export default async function AdminPage({
                           {candidate.email ?? <span className="italic text-zinc-400">lien anonyme</span>}
                         </Link>
                         {candidate.invite_name && <div className="text-xs text-zinc-500">{candidate.invite_name}</div>}
+                        {candidate.invite_phone && <div className="text-xs text-zinc-400">{candidate.invite_phone}</div>}
                         {candidate.batch && <div className="text-xs text-zinc-400">{candidate.batch}</div>}
                       </td>
                       <td className="px-4 py-3">
@@ -263,6 +315,39 @@ export default async function AdminPage({
             </table>
           </div>
         )}
+
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 px-5 py-3 text-xs text-zinc-600">
+            <span>
+              {sorted.length} candidat(s) · page {page} / {totalPages} · {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, sorted.length)}
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              <PageLink href={qs({ page: String(page - 1) })} disabled={page <= 1}>← Précédent</PageLink>
+              {Array.from({ length: totalPages }, (_, i) => i + 1)
+                .filter((n) => n === 1 || n === totalPages || Math.abs(n - page) <= 2)
+                .reduce<(number | "…")[]>((acc, n) => {
+                  const prev = acc[acc.length - 1];
+                  if (typeof prev === "number" && n - prev > 1) acc.push("…");
+                  acc.push(n);
+                  return acc;
+                }, [])
+                .map((n, i) =>
+                  n === "…" ? (
+                    <span key={`e${i}`} className="px-1">…</span>
+                  ) : (
+                    <Link
+                      key={n}
+                      href={qs({ page: n === 1 ? undefined : String(n) })}
+                      className={`rounded-md px-2.5 py-1 ${n === page ? "bg-zinc-900 text-white" : "bg-zinc-100 hover:bg-zinc-200"}`}
+                    >
+                      {n}
+                    </Link>
+                  ),
+                )}
+              <PageLink href={qs({ page: String(page + 1) })} disabled={page >= totalPages}>Suivant →</PageLink>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );
@@ -323,5 +408,14 @@ function AlertBadges({ alerts, tabSwitches }: { alerts: Alert[]; tabSwitches: nu
         </span>
       ))}
     </div>
+  );
+}
+
+function PageLink({ href, disabled, children }: { href: string; disabled: boolean; children: React.ReactNode }) {
+  if (disabled) return <span className="rounded-md px-2.5 py-1 text-zinc-300">{children}</span>;
+  return (
+    <Link href={href} className="rounded-md px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200">
+      {children}
+    </Link>
   );
 }

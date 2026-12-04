@@ -52,6 +52,7 @@ export default async function CandidateDetailPage({ params }: { params: Promise<
           <p className="text-sm text-zinc-600">
             {candidate.phone ? formatPhone(candidate.phone) : "Numéro non encore déclaré"}
             {candidate.email && <span> · envoyé à {candidate.email}</span>}
+            {candidate.invite_name && <span> · fichier : {candidate.invite_name}{candidate.invite_phone ? ` (${candidate.invite_phone})` : ""}</span>}
             {candidate.invited_at && <span> · email d&apos;invitation du {new Date(candidate.invited_at).toLocaleDateString("fr-FR")}</span>}
             {candidate.batch && <span> · lot « {candidate.batch} »</span>}
           </p>

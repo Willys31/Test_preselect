@@ -95,6 +95,10 @@ function titleCase(s: string): string {
   return s.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (_m, sep: string, c: string) => sep + c.toUpperCase());
 }
 
+/**
+ * Lit le fichier : un destinataire par email. Si un email apparaît sur plusieurs lignes,
+ * seule la ligne au score le plus élevé est retenue (à rang égal, la première).
+ */
 function readRecipients(file: string): { recipients: Recipient[]; invalid: string[]; duplicates: number } {
   const text = readFileSync(path.resolve(file), "utf8").replace(/^﻿/, "");
   const rows = parseCsv(text);
@@ -105,27 +109,57 @@ function readRecipients(file: string): { recipients: Recipient[]; invalid: strin
   const iFirst = findColumn(header, [/^pr[ée]noms?$/i, /pr[ée]nom/i, /first/i]);
   const iLast = findColumn(header, [/^noms?$/i, /^nom\b/i, /last/i]);
   const iFull = iFirst < 0 && iLast < 0 ? findColumn(header, [/nom/i, /name/i]) : -1;
+  const iPhone = findColumn(header, [/t[ée]l[ée]phone/i, /phone/i, /whatsapp/i, /mobile/i]);
+  const iScore = findColumn(header, [/^score$/i, /score/i]);
 
-  const recipients: Recipient[] = [];
   const invalid: string[] = [];
-  const seen = new Set<string>();
+  const best = new Map<string, { recipient: Recipient; score: number; order: number }>();
   let duplicates = 0;
-  for (const r of rows.slice(1)) {
+  rows.slice(1).forEach((r, order) => {
     const email = (r[iEmail] ?? "").trim().toLowerCase();
-    if (!EMAIL_RE.test(email)) { invalid.push(r[iEmail] ?? "(vide)"); continue; }
+    if (!EMAIL_RE.test(email)) { invalid.push(r[iEmail] ?? "(vide)"); return; }
     const first = iFirst >= 0 ? (r[iFirst] ?? "").trim() : "";
     const last = iLast >= 0 ? (r[iLast] ?? "").trim() : "";
     const full = iFull >= 0 ? (r[iFull] ?? "").trim() : "";
     const name = (first ? titleCase(first) : "") || full || last;
-    const key = `${email}|${name.toLowerCase()}`;
-    if (seen.has(key)) { duplicates += 1; continue; }
-    seen.add(key);
-    recipients.push({ email, name: name || null });
-  }
+    const phone = iPhone >= 0 ? (r[iPhone] ?? "").trim() : "";
+    const score = iScore >= 0 ? Number(String(r[iScore] ?? "").replace(",", ".")) : NaN;
+    const entry = { recipient: { email, name: name || null, phone: phone || null }, score: Number.isNaN(score) ? -Infinity : score, order };
+    const current = best.get(email);
+    if (!current) { best.set(email, entry); return; }
+    duplicates += 1;
+    if (entry.score > current.score) best.set(email, entry);
+  });
+  const recipients = [...best.values()].sort((a, b) => a.order - b.order).map((e) => e.recipient);
   return { recipients, invalid, duplicates };
 }
 
 // ---------- Envoi ----------
+
+const RATE_LIMIT_RE = /too many|refrain from sending|rate ?limit|quota|421|450|451/i;
+const RATE_LIMIT_PAUSE_MS = 10 * 60 * 1000;
+const RATE_LIMIT_MAX_WAITS = 12;
+
+/**
+ * Les hébergeurs (OVH : ~200 emails par heure et par boîte) coupent la connexion
+ * quand la limite est atteinte. On attend alors 10 minutes et on réessaie le même
+ * destinataire, jusqu'à 2 heures, au lieu de compter un échec.
+ */
+async function sendWithRateLimitRetry(fn: () => Promise<unknown>): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fn();
+      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!RATE_LIMIT_RE.test(msg) || attempt >= RATE_LIMIT_MAX_WAITS) throw err;
+      const short = msg.split(String.fromCharCode(10))[0].slice(0, 60);
+      console.log("");
+      console.log(`⏸ Limite d'envoi atteinte (${short}). Pause de 10 min puis reprise… (${attempt + 1}/${RATE_LIMIT_MAX_WAITS})`);
+      await new Promise((res) => setTimeout(res, RATE_LIMIT_PAUSE_MS));
+    }
+  }
+}
 
 function csvCell(v: string | null | undefined): string {
   return `"${(v ?? "").replace(/"/g, '""')}"`;
@@ -142,7 +176,7 @@ async function main(): Promise<void> {
   }
 
   const { recipients, invalid, duplicates } = readRecipients(args.fichier);
-  console.log(`${recipients.length} destinataire(s) dans ${args.fichier}` + (duplicates ? ` (${duplicates} ligne(s) en double ignorée(s))` : "") + (invalid.length ? ` · ${invalid.length} email(s) invalide(s) : ${invalid.slice(0, 5).join(", ")}${invalid.length > 5 ? "…" : ""}` : ""));
+  console.log(`${recipients.length} destinataire(s) dans ${args.fichier}` + (duplicates ? ` (${duplicates} ligne(s) en double ignorée(s) : un seul lien par email, ligne au meilleur score conservée)` : "") + (invalid.length ? ` · ${invalid.length} email(s) invalide(s) : ${invalid.slice(0, 5).join(", ")}${invalid.length > 5 ? "…" : ""}` : ""));
 
   const fromName = process.env.MAIL_FROM_NAME ?? "Elite Experience";
   const from = process.env.MAIL_FROM ?? process.env.SMTP_USER ?? "";
@@ -215,7 +249,7 @@ async function main(): Promise<void> {
       continue;
     }
     try {
-      await send(r.email, r.name, link);
+      await sendWithRateLimitRetry(() => send(r.email, r.name, link));
       await markInvited(candidate.id, new Date().toISOString());
       sent += 1;
       log.push([r.email, r.name, link, "envoye", ""].map(csvCell).join(";"));

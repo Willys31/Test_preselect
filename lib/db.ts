@@ -61,6 +61,7 @@ async function migrate(client: Client): Promise<void> {
   const cols = new Set(info.rows.map((r) => String((r as Row).name)));
   if (!cols.has("invite_name")) await client.execute("ALTER TABLE candidates ADD COLUMN invite_name TEXT");
   if (!cols.has("invited_at")) await client.execute("ALTER TABLE candidates ADD COLUMN invited_at TEXT");
+  if (!cols.has("invite_phone")) await client.execute("ALTER TABLE candidates ADD COLUMN invite_phone TEXT");
 }
 
 export function getDb(): Promise<Client> {
@@ -89,6 +90,8 @@ export type Candidate = {
   email: string | null;
   /** Nom du destinataire tel qu'il figure dans le fichier d'invitation (null si inconnu). */
   invite_name: string | null;
+  /** Téléphone du destinataire tel qu'il figure dans le fichier d'invitation. */
+  invite_phone: string | null;
   /** Date d'envoi de l'email d'invitation (null tant qu'il n'a pas été envoyé). */
   invited_at: string | null;
   /** Lot de génération (ex. « Vague 1 »). */
@@ -146,6 +149,7 @@ export function rowToCandidate(r: Row): Candidate {
     token: str(r.token),
     email: strOrNull(r.email),
     invite_name: strOrNull(r.invite_name),
+    invite_phone: strOrNull(r.invite_phone),
     invited_at: strOrNull(r.invited_at),
     batch: strOrNull(r.batch),
     name: strOrNull(r.name),

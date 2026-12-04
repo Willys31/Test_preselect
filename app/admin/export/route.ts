@@ -20,6 +20,9 @@ export async function GET(request: Request) {
 
   const header = [
     "Email d'envoi",
+    "Nom (fichier)",
+    "Téléphone (fichier)",
+    "Email envoyé le",
     "Lot",
     "Nom déclaré",
     "Téléphone déclaré",
@@ -47,6 +50,9 @@ export async function GET(request: Request) {
     lines.push(
       [
         candidate.email,
+        candidate.invite_name,
+        candidate.invite_phone,
+        candidate.invited_at ? new Date(candidate.invited_at).toLocaleString("fr-FR") : "",
         candidate.batch,
         candidate.name,
         candidate.phone,
