@@ -51,3 +51,7 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# Convocations aux entretiens (export des résultats, planning : données personnelles)
+/convocations/
+/preselection-*.csv

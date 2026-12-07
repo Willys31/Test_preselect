@@ -139,6 +139,39 @@ reçoivent chacune leur lien. Une pause de 1,5 s sépare les envois (`--delai` p
 personnalisé `lien`, puis insérer la variable correspondante dans le modèle d'email (par exemple `{{ contact.LIEN }}`
 dans Brevo). Chaque candidat reçoit ainsi son propre lien.
 
+## Convocations aux entretiens
+
+Après le test, les candidats « Retenu en priorité » sont convoqués à un entretien par groupes de 20,
+un créneau de 1h30 par groupe (8h30, 10h00, 11h30, pause de 13h à 14h, puis 14h00 et 15h30).
+Les jours, les créneaux et la taille des groupes sont réglés en haut de `lib/entretiens.ts`.
+Les candidats sont classés par note décroissante (à note égale, par ordre alphabétique) : les
+meilleures notes forment le groupe 1.
+
+1. Exporter les résultats depuis `/admin` (« Exporter CSV ») et placer le fichier dans `convocations/`
+   (dossier exclu de git : il contient des données personnelles).
+2. Générer le planning pour les jurys (`convocations/planning-entretiens.csv`, avec une colonne « Présent ») :
+
+   ```powershell
+   npm run planning -- --fichier convocations/preselection-AAAA-MM-JJ.csv
+   ```
+
+3. Envoyer les convocations par email, avec le même système que les invitations (SMTP de `.env.local`) :
+
+   ```powershell
+   npm run convoquer -- --fichier convocations/preselection-AAAA-MM-JJ.csv --simuler
+   npm run convoquer -- --fichier convocations/preselection-AAAA-MM-JJ.csv --test votre@adresse.com
+   npm run convoquer -- --fichier convocations/preselection-AAAA-MM-JJ.csv --limite 5
+   npm run convoquer -- --fichier convocations/preselection-AAAA-MM-JJ.csv
+   ```
+
+   `--simuler` n'envoie rien et écrit un aperçu de l'email dans `convocations/apercu-convocation.html` ;
+   `--groupe N` limite l'envoi à un groupe. Chaque email est personnalisé (nom, groupe, jour, horaire) à
+   partir du modèle de `lib/convocation-email.ts`. Tant que ce modèle contient « À COMPLÉTER »,
+   l'envoi réel est refusé.
+
+Chaque envoi est noté aussitôt dans `convocations/journal-convocations.csv` : relancer la commande
+n'envoie qu'aux candidats qui n'ont pas encore reçu leur convocation (`--forcer` pour renvoyer).
+
 ## Notation IA des questions ouvertes
 
 À chaque soumission, les trois questions ouvertes (Q6, Q9, Q10) sont envoyées à DeepSeek

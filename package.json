@@ -9,7 +9,9 @@
     "lint": "eslint",
     "liens": "tsx --env-file-if-exists=.env.local scripts/generer-liens.ts",
     "db:check": "tsx --env-file-if-exists=.env.local scripts/verifier-db.ts",
-    "envoyer": "tsx --env-file-if-exists=.env.local scripts/envoyer-invitations.ts"
+    "envoyer": "tsx --env-file-if-exists=.env.local scripts/envoyer-invitations.ts",
+    "planning": "tsx scripts/planning-entretiens.ts",
+    "convoquer": "tsx --env-file-if-exists=.env.local scripts/envoyer-convocations.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
