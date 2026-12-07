@@ -22,6 +22,10 @@ export default async function EntretiensPage() {
   const totalEnvoyes = vue.groupes.reduce((n, g) => n + g.envoyes, 0);
   const totalAEnvoyer = vue.groupes.reduce((n, g) => n + g.aEnvoyer, 0);
   const totalSansEmail = vue.groupes.reduce((n, g) => n + g.sansEmail, 0);
+  const presents = vue.groupes.reduce((n, g) => n + g.presents, 0);
+  const absents = vue.groupes.reduce((n, g) => n + g.absents, 0);
+  const sansReponse = vue.groupes.reduce((n, g) => n + g.sansReponse, 0);
+  const pct = (n: number) => (totalEnvoyes ? Math.round((n / totalEnvoyes) * 100) : 0);
   const aPlanifier = vue.plannedAt === null || vue.nonPlanifies > 0;
 
   return (
@@ -78,6 +82,50 @@ export default async function EntretiensPage() {
         </div>
       </section>
 
+      {totalEnvoyes > 0 && (
+        <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+          <h2 className="text-base font-semibold text-zinc-900">Réponses des candidats</h2>
+          <p className="mt-0.5 text-sm text-zinc-600">
+            Depuis les boutons « Je confirme ma présence » / « Je ne pourrai pas venir » de l&apos;email, sur {totalEnvoyes} convoqué(s).
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <Stat label="Présents confirmés" value={presents} pct={pct(presents)} className="border-emerald-200 bg-emerald-50 text-emerald-900" />
+            <Stat label="Absents" value={absents} pct={pct(absents)} className="border-red-200 bg-red-50 text-red-900" />
+            <Stat label="Sans réponse" value={sansReponse} pct={pct(sansReponse)} className="border-zinc-200 bg-zinc-50 text-zinc-800" />
+          </div>
+          <div className="mt-4 flex h-3 w-full overflow-hidden rounded-full bg-zinc-100" title={`${presents} présents · ${absents} absents · ${sansReponse} sans réponse`}>
+            <div className="h-full bg-emerald-500" style={{ width: `${pct(presents)}%` }} />
+            <div className="h-full bg-red-400" style={{ width: `${pct(absents)}%` }} />
+          </div>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-zinc-500">
+                <tr>
+                  <th className="py-1 pr-4 font-medium">Groupe</th>
+                  <th className="py-1 pr-4 font-medium">Créneau</th>
+                  <th className="py-1 pr-4 text-center font-medium">Convoqués</th>
+                  <th className="py-1 pr-4 text-center font-medium text-emerald-700">Présents</th>
+                  <th className="py-1 pr-4 text-center font-medium text-red-700">Absents</th>
+                  <th className="py-1 pr-4 text-center font-medium">Sans réponse</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {vue.groupes.map((g) => (
+                  <tr key={g.numero}>
+                    <td className="py-1.5 pr-4 font-medium text-zinc-900">Groupe {g.numero}</td>
+                    <td className="py-1.5 pr-4 text-zinc-600">{g.jour} · {heure(g.debut)} – {heure(g.fin)}</td>
+                    <td className="py-1.5 pr-4 text-center">{g.envoyes}</td>
+                    <td className="py-1.5 pr-4 text-center font-semibold text-emerald-700">{g.presents}</td>
+                    <td className="py-1.5 pr-4 text-center font-semibold text-red-700">{g.absents}</td>
+                    <td className="py-1.5 pr-4 text-center text-zinc-600">{g.sansReponse}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {vue.groupes.length > 0 && (
         <section className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
           <h2 className="text-base font-semibold text-zinc-900">2. Vérifier l&apos;email</h2>
@@ -107,6 +155,12 @@ export default async function EntretiensPage() {
                     {g.aEnvoyer} à convoquer
                     {g.echecs ? <span className="text-red-700"> · {g.echecs} échec(s)</span> : null}
                     {g.sansEmail ? <span className="text-amber-700"> · {g.sansEmail} sans email</span> : null}
+                    {g.envoyes > 0 && (
+                      <>
+                        {" "}· <span className="text-emerald-700">{g.presents} présent(s)</span> · <span className="text-red-700">{g.absents} absent(s)</span> ·{" "}
+                        {g.sansReponse} sans réponse
+                      </>
+                    )}
                   </p>
                 </div>
                 <EnvoyerGroupeForm groupe={g.numero} aEnvoyer={g.aEnvoyer} envoyes={g.envoyes} desactive={missing.length > 0} />
@@ -121,6 +175,7 @@ export default async function EntretiensPage() {
                       <th className="px-4 py-2">Email</th>
                       <th className="px-4 py-2 text-center">Note /10</th>
                       <th className="px-4 py-2">Convocation</th>
+                      <th className="px-4 py-2">Présence</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
@@ -155,6 +210,21 @@ export default async function EntretiensPage() {
                             <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800">à contacter autrement</span>
                           )}
                         </td>
+                        <td className="px-4 py-2 text-xs">
+                          {m.rsvp === "oui" ? (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-800" title={m.rsvp_at ? `Répondu le ${dateHeure(m.rsvp_at)}` : undefined}>
+                              ✔ présent(e)
+                            </span>
+                          ) : m.rsvp === "non" ? (
+                            <span className="rounded-full bg-red-100 px-2 py-0.5 font-medium text-red-800" title={m.rsvp_at ? `Répondu le ${dateHeure(m.rsvp_at)}` : undefined}>
+                              ✖ absent(e)
+                            </span>
+                          ) : m.sent_at ? (
+                            <span className="text-zinc-400">sans réponse</span>
+                          ) : (
+                            <span className="text-zinc-300">—</span>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -168,6 +238,18 @@ export default async function EntretiensPage() {
       {vue.groupes.length === 0 && !aPlanifier && (
         <p className="text-sm text-zinc-500">Le planning est vide : aucun candidat retenu n&apos;a pu être placé.</p>
       )}
+    </div>
+  );
+}
+
+function Stat({ label, value, pct, className }: { label: string; value: number; pct: number; className: string }) {
+  return (
+    <div className={`rounded-xl border px-4 py-3 ${className}`}>
+      <div className="text-xs font-medium uppercase tracking-wide opacity-80">{label}</div>
+      <div className="mt-1 flex items-baseline gap-2">
+        <span className="text-2xl font-bold">{value}</span>
+        <span className="text-xs opacity-70">{pct} %</span>
+      </div>
     </div>
   );
 }

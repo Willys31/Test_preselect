@@ -1,6 +1,8 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
 import { deviceMatches, setDeviceCookie } from "./auth";
@@ -8,6 +10,7 @@ import { findCandidateByToken, findSubmissionByCandidate, getDb } from "./db";
 import { formatClosesAt, getClosesAt, isClosed } from "./deadline";
 import { gradeSubmission } from "./grader";
 import { normalizePhone } from "./phone";
+import { enregistrerPresence, findConvocationByRsvpToken } from "./convocations";
 import { getQuotaStatus, QUOTA_REACHED_MESSAGE } from "./quota";
 import {
   detectMcqAlerts,
@@ -170,4 +173,21 @@ export async function submitTest(token: string, payload: SubmitPayload): Promise
   after(() => gradeSubmission(submissionId));
 
   return { ok: true };
+}
+
+// ---------- Confirmation de présence à l'entretien ----------
+
+/**
+ * Réponse du candidat depuis la page ouverte par les boutons de l'email de convocation.
+ * Le jeton signé identifie le candidat ; la réponse reste modifiable jusqu'au jour de l'entretien.
+ */
+export async function repondrePresence(formData: FormData): Promise<void> {
+  const token = String(formData.get("token") ?? "");
+  const reponse = String(formData.get("reponse") ?? "");
+  if (reponse !== "oui" && reponse !== "non") return;
+  const conv = await findConvocationByRsvpToken(token);
+  if (!conv || conv.closes) return;
+  await enregistrerPresence(conv.candidate_id, reponse);
+  revalidatePath("/admin/entretiens");
+  redirect(`/presence/${encodeURIComponent(token)}?merci=1`);
 }

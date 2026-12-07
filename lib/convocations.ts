@@ -5,6 +5,7 @@ import {
   modeleProvisoire,
   type ConvocationInput,
 } from "./convocation-email";
+import { makeRsvpToken, readRsvpToken } from "./auth";
 import {
   getDb,
   getSetting,
@@ -14,6 +15,7 @@ import {
   type Candidate,
   type ConvocationRow,
   type Row,
+  type Rsvp,
   type Submission,
 } from "./db";
 import { CRENEAUX_JOUR, JOURS_ENTRETIEN, TAILLE_GROUPE, pickPhone, titleCase, type Groupe } from "./entretiens";
@@ -199,6 +201,11 @@ export type GroupeVue = Creneau & {
   aEnvoyer: number;
   sansEmail: number;
   echecs: number;
+  /** Réponses des candidats depuis l'email. */
+  presents: number;
+  absents: number;
+  /** Convoqués qui n'ont pas encore répondu. */
+  sansReponse: number;
 };
 
 export type PlanningVue = {
@@ -235,6 +242,9 @@ export async function getPlanning(): Promise<PlanningVue> {
       aEnvoyer: membres.filter((m) => !m.sent_at && m.email).length,
       sansEmail: membres.filter((m) => !m.email).length,
       echecs: membres.filter((m) => !m.sent_at && m.send_error).length,
+      presents: membres.filter((m) => m.rsvp === "oui").length,
+      absents: membres.filter((m) => m.rsvp === "non").length,
+      sansReponse: membres.filter((m) => m.sent_at && m.rsvp === null).length,
     });
   }
   const planifies = new Set(convocations.map((c) => c.candidate_id));
@@ -255,8 +265,51 @@ export function versGroupes(vue: PlanningVue): Groupe[] {
     jour: g.jour,
     debut: g.debut,
     fin: g.fin,
-    candidats: g.membres.map((m) => ({ nom: m.nom, email: m.email ?? "", telephone: m.telephone, note: m.note })),
+    candidats: g.membres.map((m) => ({ nom: m.nom, email: m.email ?? "", telephone: m.telephone, note: m.note, presence: PRESENCE_LABEL[m.rsvp ?? "aucune"] })),
   }));
+}
+
+// ---------- Confirmation de présence (boutons de l'email) ----------
+
+export const PRESENCE_LABEL: Record<Rsvp | "aucune", string> = { oui: "Présent", non: "Absent", aucune: "" };
+
+/** Liens personnels « je confirme » / « je ne pourrai pas venir » pour un candidat. */
+export function liensPresence(baseUrl: string, candidateId: string): { lienOui: string; lienNon: string } {
+  const base = `${baseUrl.replace(/\/+$/, "")}/presence/${makeRsvpToken(candidateId)}`;
+  return { lienOui: `${base}?r=oui`, lienNon: `${base}?r=non` };
+}
+
+/** Les réponses sont closes après le jour de l'entretien (heure d'Abidjan = UTC). */
+export function reponsesCloses(date: string, now: Date = new Date()): boolean {
+  return now.getTime() > new Date(`${date}T23:59:59.000Z`).getTime();
+}
+
+export type ConvocationCandidat = ConvocationRow & { nom: string; closes: boolean };
+
+/** Convocation désignée par un jeton de l'email, ou null si le jeton est faux ou sans convocation. */
+export async function findConvocationByRsvpToken(token: string): Promise<ConvocationCandidat | null> {
+  const candidateId = readRsvpToken(token);
+  if (!candidateId) return null;
+  const db = await getDb();
+  const res = await db.execute({
+    sql: `SELECT v.*, c.name, c.invite_name, c.email FROM convocations v JOIN candidates c ON c.id = v.candidate_id WHERE v.candidate_id = ?`,
+    args: [candidateId],
+  });
+  const r = res.rows[0] as Row | undefined;
+  if (!r) return null;
+  const row = rowToConvocation(r);
+  const raw = String(r.name ?? r.invite_name ?? "").trim();
+  return { ...row, nom: raw ? titleCase(raw) : "", closes: reponsesCloses(row.date) };
+}
+
+/** Enregistre la réponse du candidat (modifiable jusqu'au jour de l'entretien). */
+export async function enregistrerPresence(candidateId: string, rsvp: Rsvp): Promise<boolean> {
+  const db = await getDb();
+  const res = await db.execute({
+    sql: "UPDATE convocations SET rsvp = ?, rsvp_at = ? WHERE candidate_id = ?",
+    args: [rsvp, new Date().toISOString(), candidateId],
+  });
+  return res.rowsAffected > 0;
 }
 
 // ---------- Envoi ----------
@@ -272,7 +325,7 @@ function sleep(ms: number): Promise<void> {
  * Chaque résultat est écrit en base immédiatement : si l'opération est interrompue,
  * un nouveau clic reprend là où elle s'est arrêtée.
  */
-export async function envoyerGroupe(numero: number, options: { forcer?: boolean } = {}): Promise<EnvoiResult> {
+export async function envoyerGroupe(numero: number, options: { forcer?: boolean; baseUrl: string }): Promise<EnvoiResult> {
   if (modeleProvisoire()) throw new Error("Le texte de la convocation contient encore « À COMPLÉTER » (lib/convocation-email.ts).");
   const vue = await getPlanning();
   const groupe = vue.groupes.find((g) => g.numero === numero);
@@ -288,7 +341,14 @@ export async function envoyerGroupe(numero: number, options: { forcer?: boolean 
   try {
     await mailer.transporter.verify();
     for (const [i, m] of cibles.entries()) {
-      const input: ConvocationInput = { nom: m.nom, groupe: m.groupe, jour: m.jour, debut: m.debut, fin: m.fin };
+      const input: ConvocationInput = {
+        nom: m.nom,
+        groupe: m.groupe,
+        jour: m.jour,
+        debut: m.debut,
+        fin: m.fin,
+        ...liensPresence(options.baseUrl, m.candidate_id),
+      };
       try {
         await mailer.transporter.sendMail({
           from: { name: mailer.fromName, address: mailer.from },
@@ -318,10 +378,18 @@ export async function envoyerGroupe(numero: number, options: { forcer?: boolean 
 }
 
 /** Envoie un exemple de convocation (groupe donné ou premier groupe) à une adresse de contrôle. */
-export async function envoyerExemple(to: string, numero?: number): Promise<{ groupe: number }> {
+export async function envoyerExemple(to: string, baseUrl: string, numero?: number): Promise<{ groupe: number }> {
   const vue = await getPlanning();
   const groupe = vue.groupes.find((g) => g.numero === numero) ?? vue.groupes[0] ?? { ...creneaux()[0] };
-  const input: ConvocationInput = { nom: "Candidat(e) Test", groupe: groupe.numero, jour: groupe.jour, debut: groupe.debut, fin: groupe.fin };
+  // Liens de démonstration : le jeton « exemple » n'ouvre aucune convocation réelle.
+  const input: ConvocationInput = {
+    nom: "Candidat(e) Test",
+    groupe: groupe.numero,
+    jour: groupe.jour,
+    debut: groupe.debut,
+    fin: groupe.fin,
+    ...liensPresence(baseUrl, "exemple"),
+  };
   const mailer = createMailer();
   try {
     await mailer.transporter.sendMail({

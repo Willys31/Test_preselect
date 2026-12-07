@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { checkPassword, clearAdminCookie, requireAdmin, setAdminCookie } from "./auth";
 import { findCandidateById, findSubmissionByCandidate, getDb, type Candidate } from "./db";
+import { getBaseUrl } from "./base-url";
 import { envoyerExemple, envoyerGroupe, planifier } from "./convocations";
 import { localInputToIso, saveClosesAt } from "./deadline";
 import { gradeSubmission } from "./grader";
@@ -197,7 +198,7 @@ export async function envoyerConvocations(_prev: ConvocationState, formData: For
   const forcer = String(formData.get("forcer") ?? "") === "1";
   if (!Number.isInteger(numero) || numero < 1) return { ok: false, message: "Groupe invalide." };
   try {
-    const r = await envoyerGroupe(numero, { forcer });
+    const r = await envoyerGroupe(numero, { forcer, baseUrl: await getBaseUrl() });
     revalidatePath("/admin/entretiens");
     if (r.envoyes === 0 && r.echecs === 0) {
       return { ok: true, message: `Groupe ${numero} : tout le monde a déjà reçu sa convocation (ou n'a pas d'adresse email).` };
@@ -220,7 +221,7 @@ export async function envoyerConvocationTest(_prev: ConvocationState, formData: 
   const numero = Number(formData.get("groupe"));
   if (!EMAIL_RE.test(to)) return { ok: false, message: "Adresse email invalide." };
   try {
-    const r = await envoyerExemple(to, Number.isInteger(numero) && numero > 0 ? numero : undefined);
+    const r = await envoyerExemple(to, await getBaseUrl(), Number.isInteger(numero) && numero > 0 ? numero : undefined);
     return { ok: true, message: `Exemple (groupe ${r.groupe}) envoyé à ${to}.` };
   } catch (err) {
     return { ok: false, message: errorMessage(err) };

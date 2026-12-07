@@ -30,6 +30,7 @@ document de référence, et le correcteur retrouve notes, alertes et décision d
 - Fiche candidat : copie complète, avis IA par question ouverte avec justification, notation manuelle qui prime sur l'IA, relance de la notation IA, déverrouillage du lien ou nouvelle tentative, suppression.
 - Export CSV des résultats et CSV des liens (compatibles Excel), filtrables par lot.
 - Convocations aux entretiens (`/admin/entretiens`) : planning des retenus en groupes de 20 par créneau de 1h30, enregistré en base, envoi des convocations par groupe depuis la plateforme, suivi par candidat, CSV pour les jurys.
+- Confirmation de présence : deux boutons dans l'email de convocation, page de réponse sans connexion, tableau de bord présents / absents / sans réponse par groupe.
 
 ## Installation
 
@@ -158,6 +159,13 @@ meilleures notes forment le groupe 1.
 3. **Envoyer N convocation(s)**, groupe par groupe : un email par candidat (expéditeur `MAIL_FROM`), chaque envoi
    noté aussitôt en base. Un nouveau clic n'écrit qu'à ceux qui n'ont pas encore reçu leur convocation (échecs
    compris) ; « Renvoyer à tous » force un nouvel envoi après confirmation.
+
+4. **Réponses des candidats** : l'email contient deux boutons, « Je confirme ma présence » et « Je ne pourrai pas
+   venir », qui ouvrent une page personnelle (`/presence/<jeton signé>`, sans connexion) où le candidat valide sa
+   réponse d'un clic, modifiable jusqu'au jour de l'entretien. La page Entretiens affiche un tableau de bord
+   (présents confirmés, absents, sans réponse, globalement et par groupe) et une colonne « Présence » par candidat ;
+   le CSV des jurys reprend la réponse dans une colonne « Confirmation ». Un « absent » ne libère pas sa place
+   automatiquement : c'est au correcteur de décider (mettre à jour le planning ne touche pas aux convoqués).
 
 Règles : un candidat **déjà convoqué garde son groupe et son horaire** quoi qu'il arrive (changement de note,
 décision modifiée) ; « Mettre à jour le planning » ne recalcule que les places non encore envoyées et signale

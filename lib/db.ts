@@ -60,7 +60,9 @@ async function connect(): Promise<Client> {
       planned_at TEXT NOT NULL,
       sent_at TEXT,
       sent_to TEXT,
-      send_error TEXT
+      send_error TEXT,
+      rsvp TEXT,
+      rsvp_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_candidates_created ON candidates(created_at);
     CREATE INDEX IF NOT EXISTS idx_candidates_email ON candidates(email);
@@ -76,6 +78,10 @@ async function migrate(client: Client): Promise<void> {
   if (!cols.has("invite_name")) await client.execute("ALTER TABLE candidates ADD COLUMN invite_name TEXT");
   if (!cols.has("invited_at")) await client.execute("ALTER TABLE candidates ADD COLUMN invited_at TEXT");
   if (!cols.has("invite_phone")) await client.execute("ALTER TABLE candidates ADD COLUMN invite_phone TEXT");
+  const conv = await client.execute("PRAGMA table_info(convocations)");
+  const convCols = new Set(conv.rows.map((r) => String((r as Row).name)));
+  if (!convCols.has("rsvp")) await client.execute("ALTER TABLE convocations ADD COLUMN rsvp TEXT");
+  if (!convCols.has("rsvp_at")) await client.execute("ALTER TABLE convocations ADD COLUMN rsvp_at TEXT");
 }
 
 export function getDb(): Promise<Client> {
@@ -147,7 +153,12 @@ export type ConvocationRow = {
   sent_to: string | null;
   /** Dernière erreur d'envoi (null si aucun échec ou après un envoi réussi). */
   send_error: string | null;
+  /** Réponse du candidat depuis l'email : « oui » (présent), « non » (absent), null sans réponse. */
+  rsvp: Rsvp | null;
+  rsvp_at: string | null;
 };
+
+export type Rsvp = "oui" | "non";
 
 export type Submission = {
   id: string;
@@ -234,6 +245,8 @@ export function rowToConvocation(r: Row): ConvocationRow {
     sent_at: strOrNull(r.sent_at),
     sent_to: strOrNull(r.sent_to),
     send_error: strOrNull(r.send_error),
+    rsvp: r.rsvp === "oui" || r.rsvp === "non" ? r.rsvp : null,
+    rsvp_at: strOrNull(r.rsvp_at),
   };
 }
 

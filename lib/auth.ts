@@ -80,6 +80,22 @@ export async function clearAdminCookie(): Promise<void> {
   store.delete(COOKIE_NAME);
 }
 
+// ---------- Lien de confirmation de présence (boutons de l'email de convocation) ----------
+
+/** Jeton personnel « id.signature » placé dans les liens de l'email ; aucune connexion requise. */
+export function makeRsvpToken(candidateId: string): string {
+  return `${candidateId}.${sign(`rsvp:${candidateId}`)}`;
+}
+
+/** Identifiant du candidat si le jeton est authentique, sinon null. */
+export function readRsvpToken(token: string): string | null {
+  const idx = token.lastIndexOf(".");
+  if (idx <= 0) return null;
+  const id = token.slice(0, idx);
+  const sig = token.slice(idx + 1);
+  return safeEqual(sig, sign(`rsvp:${id}`)) ? id : null;
+}
+
 // ---------- Verrouillage d'un lien candidat sur un appareil ----------
 
 function deviceCookieName(token: string): string {

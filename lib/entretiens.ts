@@ -35,6 +35,8 @@ export type Convoque = {
   /** Numéro affichable, ex. « +225 07 49 56 36 85 ». */
   telephone: string;
   note: number;
+  /** Réponse du candidat depuis l'email (« Présent », « Absent », vide sans réponse) : plateforme uniquement. */
+  presence?: string;
 };
 
 export type Groupe = {
@@ -178,7 +180,7 @@ function cell(v: string | number): string {
 
 /** CSV « ; » avec BOM, pour Excel : une ligne par candidat, colonne « Présent » à cocher. */
 export function planningCsv(groupes: Groupe[]): string {
-  const header = ["Groupe", "Jour", "Horaire", "N°", "Nom", "Téléphone", "Email", "Note /10", "Présent"];
+  const header = ["Groupe", "Jour", "Horaire", "N°", "Nom", "Téléphone", "Email", "Note /10", "Confirmation", "Présent"];
   const lines = [header.map(cell).join(";")];
   for (const g of groupes) {
     g.candidats.forEach((c, i) => {
@@ -192,6 +194,7 @@ export function planningCsv(groupes: Groupe[]): string {
           c.telephone,
           c.email,
           formatNote(c.note),
+          c.presence ?? "",
           "",
         ]
           .map(cell)
