@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { EnvoyerGroupeForm, PlanifierForm, TestConvocationForm } from "@/components/ConvocationForms";
+import { EnvoyerGroupeForm, PlanifierForm, ReorganiserForm, TestConvocationForm } from "@/components/ConvocationForms";
 import { requireAdmin } from "@/lib/auth";
-import { getPlanning } from "@/lib/convocations";
+import { getPlanning, simulerReorganisation, type ReorganisationResult } from "@/lib/convocations";
 import { JOURS_ENTRETIEN, TAILLE_GROUPE, formatNote, heure } from "@/lib/entretiens";
 import { mailConfigMissing, mailSender } from "@/lib/mailer";
 
@@ -21,6 +21,16 @@ export default async function EntretiensPage() {
   const totalPlanifies = vue.groupes.reduce((n, g) => n + g.membres.length, 0);
   const totalEnvoyes = vue.groupes.reduce((n, g) => n + g.envoyes, 0);
   const totalAEnvoyer = vue.groupes.reduce((n, g) => n + g.aEnvoyer, 0);
+  const totalAPrevenir = vue.groupes.reduce((n, g) => n + g.aPrevenir, 0);
+  // Aperçu de la réorganisation (sans rien modifier), utile dès qu'il y a des convoqués.
+  let simulation: ReorganisationResult | null = null;
+  if (totalEnvoyes > 0) {
+    try {
+      simulation = await simulerReorganisation();
+    } catch {
+      simulation = null;
+    }
+  }
   const totalSansEmail = vue.groupes.reduce((n, g) => n + g.sansEmail, 0);
   const presents = vue.groupes.reduce((n, g) => n + g.presents, 0);
   const absents = vue.groupes.reduce((n, g) => n + g.absents, 0);
@@ -65,6 +75,7 @@ export default async function EntretiensPage() {
               {vue.plannedAt === null
                 ? `${vue.retenus} candidat(s) retenu(s) aujourd'hui. Aucun planning pour le moment.`
                 : `Planning du ${dateHeure(vue.plannedAt)} : ${totalPlanifies} candidat(s) en ${vue.groupes.length} groupe(s) · ${totalEnvoyes} convoqué(s) · ${totalAEnvoyer} à convoquer` +
+                  (totalAPrevenir ? ` · ${totalAPrevenir} à prévenir d'un nouveau créneau` : "") +
                   (totalSansEmail ? ` · ${totalSansEmail} sans email` : "") +
                   "."}
             </p>
@@ -123,6 +134,36 @@ export default async function EntretiensPage() {
               </tbody>
             </table>
           </div>
+
+          <div className="mt-5 flex flex-wrap items-start justify-between gap-4 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3">
+            <div className="min-w-0 flex-1 text-sm text-zinc-700">
+              <p className="font-semibold text-zinc-900">Réorganiser les groupes selon les réponses</p>
+              <p className="mt-0.5">
+                Les candidats qui ont confirmé passent dans les premiers groupes (groupe 1, 2…), puis ceux sans réponse, puis ceux qui ont
+                annoncé leur absence en dernier. Dans chaque catégorie, l&apos;ordre reste celui des notes.
+              </p>
+              {simulation && (
+                <p className="mt-1 text-xs text-zinc-600">
+                  Aujourd&apos;hui : {simulation.confirmes} confirmé(s), {simulation.sansReponse} sans réponse, {simulation.absents} absent(s) →{" "}
+                  {simulation.aPrevenir ? (
+                    <span className="font-medium text-amber-700">
+                      {simulation.aPrevenir} convoqué(s) changeraient de créneau et devront recevoir l&apos;email « nouveau créneau »
+                    </span>
+                  ) : (
+                    <span>aucun convoqué ne changerait de créneau</span>
+                  )}
+                  {simulation.absentsDeplaces ? ` · ${simulation.absentsDeplaces} absent(s) déplacé(s) sans nouvel email` : ""}.
+                </p>
+              )}
+              {totalAPrevenir > 0 && (
+                <p className="mt-1 text-xs font-medium text-amber-700">
+                  {totalAPrevenir} candidat(s) attendent encore l&apos;email de leur nouveau créneau : utilisez le bouton d&apos;envoi de leur groupe
+                  ci-dessous.
+                </p>
+              )}
+            </div>
+            <ReorganiserForm aPrevenir={simulation?.aPrevenir ?? 0} />
+          </div>
         </section>
       )}
 
@@ -141,7 +182,7 @@ export default async function EntretiensPage() {
 
       {vue.groupes.length > 0 && (
         <div className="space-y-4">
-          <h2 className="text-base font-semibold text-zinc-900">3. Groupes et envoi des convocations</h2>
+          <h2 className="text-base font-semibold text-zinc-900">3. Groupes et envoi des emails</h2>
           {vue.groupes.map((g) => (
             <section key={g.numero} className="rounded-2xl border border-zinc-200 bg-white shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 px-5 py-4">
@@ -153,6 +194,7 @@ export default async function EntretiensPage() {
                   <p className="text-xs text-zinc-500">
                     {g.membres.length} candidat(s) · <span className="text-emerald-700">{g.envoyes} convoqué(s)</span> ·{" "}
                     {g.aEnvoyer} à convoquer
+                    {g.aPrevenir ? <span className="text-amber-700"> · {g.aPrevenir} à prévenir du nouveau créneau</span> : null}
                     {g.echecs ? <span className="text-red-700"> · {g.echecs} échec(s)</span> : null}
                     {g.sansEmail ? <span className="text-amber-700"> · {g.sansEmail} sans email</span> : null}
                     {g.envoyes > 0 && (
@@ -163,7 +205,7 @@ export default async function EntretiensPage() {
                     )}
                   </p>
                 </div>
-                <EnvoyerGroupeForm groupe={g.numero} aEnvoyer={g.aEnvoyer} envoyes={g.envoyes} desactive={missing.length > 0} />
+                <EnvoyerGroupeForm groupe={g.numero} aEnvoyer={g.aEnvoyer} aPrevenir={g.aPrevenir} envoyes={g.envoyes} desactive={missing.length > 0} />
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
@@ -196,9 +238,17 @@ export default async function EntretiensPage() {
                         </td>
                         <td className="px-4 py-2 text-center font-semibold">{formatNote(m.note)}</td>
                         <td className="px-4 py-2 text-xs">
-                          {m.sent_at ? (
+                          {m.ancienGroupe !== null && m.aPrevenir ? (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800" title={m.send_error ?? undefined}>
+                              ↻ nouveau créneau à envoyer (était groupe {m.ancienGroupe}){m.send_error ? " · dernier essai en échec" : ""}
+                            </span>
+                          ) : m.ancienGroupe !== null ? (
+                            <span className="rounded-full bg-zinc-100 px-2 py-0.5 font-medium text-zinc-600">
+                              déplacé(e) depuis le groupe {m.ancienGroupe}{m.rsvp === "non" ? " · absent(e), non prévenu(e)" : " · sans email"}
+                            </span>
+                          ) : m.sent_at ? (
                             <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-800">
-                              ✉️ envoyée le {dateHeure(m.sent_at)}
+                              {m.maj_at ? `✉️ nouveau créneau envoyé le ${dateHeure(m.maj_at)}` : `✉️ envoyée le ${dateHeure(m.sent_at)}`}
                             </span>
                           ) : m.send_error ? (
                             <span title={m.send_error} className="cursor-help rounded-full bg-red-100 px-2 py-0.5 font-medium text-red-800">

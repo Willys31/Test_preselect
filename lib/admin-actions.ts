@@ -6,7 +6,7 @@ import { z } from "zod";
 import { checkPassword, clearAdminCookie, requireAdmin, setAdminCookie } from "./auth";
 import { findCandidateById, findSubmissionByCandidate, getDb, type Candidate } from "./db";
 import { getBaseUrl } from "./base-url";
-import { envoyerExemple, envoyerGroupe, planifier } from "./convocations";
+import { envoyerExemple, envoyerGroupe, planifier, reorganiserSelonReponses, type TypeExemple } from "./convocations";
 import { localInputToIso, saveClosesAt } from "./deadline";
 import { gradeSubmission } from "./grader";
 import { generateLinks, parseEmails } from "./links";
@@ -191,7 +191,38 @@ export async function planifierEntretiens(): Promise<ConvocationState> {
   }
 }
 
-/** Envoie les convocations d'un groupe à ceux qui ne l'ont pas encore reçue (ou à tous avec « forcer »). */
+/**
+ * Réorganise les groupes selon les réponses des candidats : confirmés d'abord, puis sans réponse,
+ * puis absents. Les convoqués dont le créneau change recevront l'email « nouveau créneau ».
+ */
+export async function reorganiserEntretiens(): Promise<ConvocationState> {
+  await requireAdmin();
+  try {
+    const r = await reorganiserSelonReponses();
+    revalidatePath("/admin/entretiens");
+    if (r.places === 0) return { ok: false, message: "Aucun candidat dans le planning : rien à réorganiser." };
+    const details: string[] = [];
+    if (r.aPrevenir) {
+      details.push(
+        `${r.aPrevenir} candidat(s) déjà convoqué(s) changent de créneau : envoyez-leur le nouveau créneau avec le bouton de leur groupe.`,
+      );
+    }
+    if (r.absentsDeplaces) details.push(`${r.absentsDeplaces} absent(s) déplacé(s) en fin de planning, sans nouvel email.`);
+    if (r.inchanges) details.push(`${r.inchanges} candidat(s) gardent leur créneau.`);
+    return {
+      ok: true,
+      message: `Groupes réorganisés : ${r.confirmes} confirmé(s) en tête, puis ${r.sansReponse} sans réponse, puis ${r.absents} absent(s), en ${r.groupes} groupe(s).`,
+      details,
+    };
+  } catch (err) {
+    return { ok: false, message: errorMessage(err) };
+  }
+}
+
+/**
+ * Envoie, pour un groupe, les convocations à ceux qui ne l'ont pas encore reçue et l'email
+ * « nouveau créneau » aux convoqués déplacés (ou tout renvoie à tous avec « forcer »).
+ */
 export async function envoyerConvocations(_prev: ConvocationState, formData: FormData): Promise<ConvocationState> {
   await requireAdmin();
   const numero = Number(formData.get("groupe"));
@@ -201,11 +232,18 @@ export async function envoyerConvocations(_prev: ConvocationState, formData: For
     const r = await envoyerGroupe(numero, { forcer, baseUrl: await getBaseUrl() });
     revalidatePath("/admin/entretiens");
     if (r.envoyes === 0 && r.echecs === 0) {
-      return { ok: true, message: `Groupe ${numero} : tout le monde a déjà reçu sa convocation (ou n'a pas d'adresse email).` };
+      return { ok: true, message: `Groupe ${numero} : tout le monde a déjà reçu son email (ou n'a pas d'adresse).` };
     }
+    const convocations = r.envoyes - r.misesAJour;
+    const parts = [
+      ...(convocations ? [`${convocations} convocation(s)`] : []),
+      ...(r.misesAJour ? [`${r.misesAJour} nouveau(x) créneau(x)`] : []),
+    ];
     return {
       ok: r.echecs === 0,
-      message: `Groupe ${numero} : ${r.envoyes} convocation(s) envoyée(s)` + (r.echecs ? `, ${r.echecs} échec(s) — cliquez à nouveau pour réessayer.` : "."),
+      message:
+        `Groupe ${numero} : ${parts.length ? parts.join(" et ") : "0 email"} envoyé(s)` +
+        (r.echecs ? `, ${r.echecs} échec(s) — cliquez à nouveau pour réessayer.` : "."),
       details: r.erreurs,
     };
   } catch (err) {
@@ -214,15 +252,16 @@ export async function envoyerConvocations(_prev: ConvocationState, formData: For
   }
 }
 
-/** Envoie un exemple de convocation à une adresse de contrôle, aucun candidat contacté. */
+/** Envoie un exemple d'email (convocation ou nouveau créneau) à une adresse de contrôle, aucun candidat contacté. */
 export async function envoyerConvocationTest(_prev: ConvocationState, formData: FormData): Promise<ConvocationState> {
   await requireAdmin();
   const to = String(formData.get("email") ?? "").trim();
   const numero = Number(formData.get("groupe"));
+  const type: TypeExemple = String(formData.get("type") ?? "") === "nouveau-creneau" ? "nouveau-creneau" : "convocation";
   if (!EMAIL_RE.test(to)) return { ok: false, message: "Adresse email invalide." };
   try {
-    const r = await envoyerExemple(to, await getBaseUrl(), Number.isInteger(numero) && numero > 0 ? numero : undefined);
-    return { ok: true, message: `Exemple (groupe ${r.groupe}) envoyé à ${to}.` };
+    const r = await envoyerExemple(to, await getBaseUrl(), Number.isInteger(numero) && numero > 0 ? numero : undefined, type);
+    return { ok: true, message: `Exemple « ${type === "nouveau-creneau" ? "nouveau créneau" : "convocation"} » (groupe ${r.groupe}) envoyé à ${to}.` };
   } catch (err) {
     return { ok: false, message: errorMessage(err) };
   }

@@ -166,6 +166,15 @@ meilleures notes forment le groupe 1.
    (présents confirmés, absents, sans réponse, globalement et par groupe) et une colonne « Présence » par candidat ;
    le CSV des jurys reprend la réponse dans une colonne « Confirmation ». Un « absent » ne libère pas sa place
    automatiquement : c'est au correcteur de décider (mettre à jour le planning ne touche pas aux convoqués).
+5. **Réorganiser selon les réponses** (bouton dans « Réponses des candidats ») : reclasse tout le planning avec
+   les candidats qui ont confirmé en premier (groupe 1, 2…), puis ceux sans réponse, puis ceux qui ont annoncé
+   leur absence en dernier ; dans chaque catégorie, l'ordre des notes est conservé. Les réponses et les dates
+   d'envoi sont gardées. Un convoqué dont le créneau change passe « à prévenir » : le bouton d'envoi de son
+   groupe lui adresse l'email « nouveau créneau » (ancien créneau rappelé, boutons de présence inclus) et
+   l'affiche ensuite « nouveau créneau envoyé le… ». Les absents déplacés ne sont pas recontactés, sauf s'ils
+   changent d'avis depuis leur page de réponse (ils redeviennent alors « à prévenir »). La page indique avant
+   le clic combien de convoqués changeraient de créneau ; « M'envoyer un exemple » permet de voir les deux
+   emails. Réorganiser plusieurs fois ne renvoie rien à ceux dont le créneau revient à celui déjà communiqué.
 
 Règles : un candidat **déjà convoqué garde son groupe et son horaire** quoi qu'il arrive (changement de note,
 décision modifiée) ; « Mettre à jour le planning » ne recalcule que les places non encore envoyées et signale

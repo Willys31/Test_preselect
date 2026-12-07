@@ -18,7 +18,7 @@ import {
   type Rsvp,
   type Submission,
 } from "./db";
-import { CRENEAUX_JOUR, JOURS_ENTRETIEN, TAILLE_GROUPE, pickPhone, titleCase, type Groupe } from "./entretiens";
+import { CRENEAUX_JOUR, JOURS_ENTRETIEN, TAILLE_GROUPE, heure, pickPhone, titleCase, type Groupe } from "./entretiens";
 import { createMailer } from "./mailer";
 import { computeResult } from "./results";
 
@@ -32,6 +32,11 @@ import { computeResult } from "./results";
  *    non encore envoyées sont recalculées.
  * 2. « Envoyer les convocations » (par groupe) : un email par candidat, noté aussitôt
  *    en base ; relancer n'écrit qu'à ceux qui n'ont pas encore reçu la leur.
+ * 3. « Réorganiser selon les réponses » : une fois les réponses reçues, les candidats qui
+ *    ont confirmé passent dans les premiers groupes, puis ceux sans réponse, puis ceux qui
+ *    ont annoncé leur absence. Un convoqué dont le créneau change est marqué « à prévenir » :
+ *    le bouton d'envoi de son groupe lui adresse l'email « nouveau créneau » (les absents
+ *    déplacés ne sont pas recontactés).
  */
 
 const PLANNED_AT_KEY = "planning_entretiens_at";
@@ -49,6 +54,12 @@ export function creneaux(): Creneau[] {
 
 export function capacite(): number {
   return creneaux().length * TAILLE_GROUPE;
+}
+
+/** « mardi 8 décembre 2026, de 10h00 à 11h30 » pour le créneau du groupe donné. */
+export function creneauLabel(numero: number): string {
+  const c = creneaux()[numero - 1];
+  return c ? `${c.jour}, de ${heure(c.debut)} à ${heure(c.fin)}` : `groupe ${numero}`;
 }
 
 // ---------- Candidats retenus (état actuel) ----------
@@ -184,6 +195,138 @@ export async function planifier(): Promise<PlanificationResult> {
   };
 }
 
+// ---------- Réorganisation selon les réponses ----------
+
+export type ReorganisationResult = {
+  groupes: number;
+  places: number;
+  /** Candidats ayant confirmé leur présence : placés en premier. */
+  confirmes: number;
+  /** Convoqués sans réponse (et retenus pas encore convoqués) : placés ensuite. */
+  sansReponse: number;
+  /** Candidats ayant annoncé leur absence : placés en dernier. */
+  absents: number;
+  /** Déjà convoqués dont le créneau change et qui recevront l'email « nouveau créneau ». */
+  aPrevenir: number;
+  /** Absents qui changent de groupe lors de cette réorganisation : déplacés sans être recontactés. */
+  absentsDeplaces: number;
+  /** Autres convoqués : créneau communiqué inchangé (ou absent qui ne bouge pas). */
+  inchanges: number;
+};
+
+type PlaceAReorganiser = {
+  id: string;
+  nom: string;
+  note: number;
+  rsvp: Rsvp | null;
+  existant: ConvocationRow | null;
+};
+
+type Affectation = { id: string; groupe: number; rang: number; note: number; existant: ConvocationRow | null };
+
+/** Convoqués actuels (toutes réponses) + retenus pas encore planifiés, avec leur note du jour. */
+async function chargerPlaces(): Promise<PlaceAReorganiser[]> {
+  const [rows, existants] = await Promise.all([listCandidatesWithSubmissions(), listConvocations()]);
+  const retenus = await listRetenus(rows);
+  const retenuById = new Map(retenus.map((r) => [r.candidate.id, r]));
+  const candidatById = new Map(rows.map((r) => [r.candidate.id, r.candidate]));
+  const places: PlaceAReorganiser[] = [];
+  for (const e of existants) {
+    const cand = candidatById.get(e.candidate_id);
+    if (!cand) continue; // candidat supprimé
+    places.push({ id: e.candidate_id, nom: displayName(cand), note: retenuById.get(e.candidate_id)?.note ?? e.note, rsvp: e.rsvp, existant: e });
+  }
+  const dejaPlaces = new Set(existants.map((e) => e.candidate_id));
+  for (const r of retenus) {
+    if (!dejaPlaces.has(r.candidate.id)) places.push({ id: r.candidate.id, nom: r.nom, note: r.note, rsvp: null, existant: null });
+  }
+  return places;
+}
+
+/** Ordre de passage : confirmés, puis sans réponse, puis absents ; à situation égale, note décroissante puis nom. */
+function priorite(rsvp: Rsvp | null): number {
+  return rsvp === "oui" ? 0 : rsvp === "non" ? 2 : 1;
+}
+
+function calculerReorganisation(places: PlaceAReorganiser[]): { affectations: Affectation[]; resultat: ReorganisationResult } {
+  const slots = creneaux();
+  if (places.length > capacite()) {
+    throw new Error(
+      `${places.length} candidats pour ${capacite()} places (${slots.length} créneaux de ${TAILLE_GROUPE}) : ajoutez un jour ou des créneaux dans lib/entretiens.ts.`,
+    );
+  }
+  const ordre = [...places].sort(
+    (a, b) => priorite(a.rsvp) - priorite(b.rsvp) || b.note - a.note || a.nom.localeCompare(b.nom, "fr", { sensitivity: "base" }),
+  );
+  const affectations: Affectation[] = ordre.map((p, i) => ({
+    id: p.id,
+    groupe: Math.floor(i / TAILLE_GROUPE) + 1,
+    rang: (i % TAILLE_GROUPE) + 1,
+    note: p.note,
+    existant: p.existant,
+  }));
+
+  const resultat: ReorganisationResult = {
+    groupes: affectations.length ? affectations[affectations.length - 1].groupe : 0,
+    places: affectations.length,
+    confirmes: places.filter((p) => p.rsvp === "oui").length,
+    sansReponse: places.filter((p) => p.rsvp === null).length,
+    absents: places.filter((p) => p.rsvp === "non").length,
+    aPrevenir: 0,
+    absentsDeplaces: 0,
+    inchanges: 0,
+  };
+  for (const a of affectations) {
+    const e = a.existant;
+    if (!e?.sent_at) continue; // jamais convoqué : il recevra une convocation normale
+    // Le créneau communiqué est celui du dernier email ; à défaut (ancienne ligne), le groupe courant.
+    const communique = e.sent_groupe ?? e.groupe;
+    if (e.rsvp === "non") {
+      // Un absent n'est pas recontacté : on signale seulement s'il bouge cette fois-ci.
+      if (e.groupe !== a.groupe) resultat.absentsDeplaces += 1;
+      else resultat.inchanges += 1;
+    } else if (communique !== a.groupe) resultat.aPrevenir += 1;
+    else resultat.inchanges += 1;
+  }
+  return { affectations, resultat };
+}
+
+/** Ce que donnerait « Réorganiser selon les réponses » maintenant, sans rien modifier. */
+export async function simulerReorganisation(): Promise<ReorganisationResult> {
+  return calculerReorganisation(await chargerPlaces()).resultat;
+}
+
+/**
+ * Réorganise les groupes selon les réponses : confirmés d'abord (groupe 1, 2, …), puis sans
+ * réponse, puis absents. Les réponses et les dates d'envoi sont conservées ; un convoqué dont le
+ * créneau change devient « à prévenir » (voir Membre.aPrevenir) jusqu'à l'envoi du nouveau créneau.
+ */
+export async function reorganiserSelonReponses(): Promise<ReorganisationResult> {
+  const db = await getDb();
+  const { affectations, resultat } = calculerReorganisation(await chargerPlaces());
+  const slots = creneaux();
+  const now = new Date().toISOString();
+  const stmts: { sql: string; args: (string | number | null)[] }[] = [];
+  for (const a of affectations) {
+    const slot = slots[a.groupe - 1];
+    if (a.existant) {
+      stmts.push({
+        sql: "UPDATE convocations SET groupe = ?, date = ?, jour = ?, debut = ?, fin = ?, rang = ?, note = ? WHERE candidate_id = ?",
+        args: [a.groupe, slot.date, slot.jour, slot.debut, slot.fin, a.rang, a.note, a.id],
+      });
+    } else {
+      stmts.push({
+        sql: "INSERT INTO convocations (candidate_id, groupe, date, jour, debut, fin, rang, note, planned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        args: [a.id, a.groupe, slot.date, slot.jour, slot.debut, slot.fin, a.rang, a.note, now],
+      });
+    }
+  }
+  stmts.push({ sql: "DELETE FROM convocations WHERE candidate_id NOT IN (SELECT id FROM candidates)", args: [] });
+  if (stmts.length) await db.batch(stmts, "write");
+  await setSetting(PLANNED_AT_KEY, now);
+  return resultat;
+}
+
 // ---------- Vue pour la page ----------
 
 export type Membre = ConvocationRow & {
@@ -192,6 +335,10 @@ export type Membre = ConvocationRow & {
   telephone: string;
   /** Vrai si la décision actuelle est toujours « retenu ». */
   toujoursRetenu: boolean;
+  /** Groupe indiqué dans le dernier email reçu, s'il diffère du groupe actuel (déplacé par une réorganisation). */
+  ancienGroupe: number | null;
+  /** Déplacé, avec une adresse, et pas « absent » : l'email « nouveau créneau » doit lui être envoyé. */
+  aPrevenir: boolean;
 };
 
 export type GroupeVue = Creneau & {
@@ -199,6 +346,8 @@ export type GroupeVue = Creneau & {
   envoyes: number;
   /** Convocations qui peuvent partir : pas encore envoyées, avec une adresse. */
   aEnvoyer: number;
+  /** Emails « nouveau créneau » qui peuvent partir (convoqués déplacés, hors absents). */
+  aPrevenir: number;
   sansEmail: number;
   echecs: number;
   /** Réponses des candidats depuis l'email. */
@@ -231,7 +380,16 @@ export async function getPlanning(): Promise<PlanningVue> {
       .filter((c) => c.groupe === slot.numero && byId.has(c.candidate_id))
       .map((c) => {
         const cand = byId.get(c.candidate_id)!.candidate;
-        return { ...c, nom: displayName(cand), email: cand.email, telephone: displayPhone(cand), toujoursRetenu: retenusIds.has(cand.id) };
+        const ancienGroupe = c.sent_at && c.sent_groupe !== null && c.sent_groupe !== c.groupe ? c.sent_groupe : null;
+        return {
+          ...c,
+          nom: displayName(cand),
+          email: cand.email,
+          telephone: displayPhone(cand),
+          toujoursRetenu: retenusIds.has(cand.id),
+          ancienGroupe,
+          aPrevenir: ancienGroupe !== null && c.rsvp !== "non" && Boolean(cand.email),
+        };
       })
       .sort((a, b) => a.rang - b.rang);
     if (membres.length === 0) continue;
@@ -240,6 +398,7 @@ export async function getPlanning(): Promise<PlanningVue> {
       membres,
       envoyes: membres.filter((m) => m.sent_at).length,
       aEnvoyer: membres.filter((m) => !m.sent_at && m.email).length,
+      aPrevenir: membres.filter((m) => m.aPrevenir).length,
       sansEmail: membres.filter((m) => !m.email).length,
       echecs: membres.filter((m) => !m.sent_at && m.send_error).length,
       presents: membres.filter((m) => m.rsvp === "oui").length,
@@ -314,14 +473,23 @@ export async function enregistrerPresence(candidateId: string, rsvp: Rsvp): Prom
 
 // ---------- Envoi ----------
 
-export type EnvoiResult = { envoyes: number; echecs: number; ignores: number; erreurs: string[] };
+export type EnvoiResult = {
+  /** Emails partis (convocations + nouveaux créneaux). */
+  envoyes: number;
+  /** Dont emails « nouveau créneau ». */
+  misesAJour: number;
+  echecs: number;
+  ignores: number;
+  erreurs: string[];
+};
 
 function sleep(ms: number): Promise<void> {
   return new Promise((res) => setTimeout(res, ms));
 }
 
 /**
- * Envoie la convocation aux membres du groupe qui ne l'ont pas encore reçue.
+ * Envoie la convocation aux membres du groupe qui ne l'ont pas encore reçue, et l'email
+ * « nouveau créneau » aux convoqués déplacés par une réorganisation (hors absents).
  * Chaque résultat est écrit en base immédiatement : si l'opération est interrompue,
  * un nouveau clic reprend là où elle s'est arrêtée.
  */
@@ -331,9 +499,9 @@ export async function envoyerGroupe(numero: number, options: { forcer?: boolean;
   const groupe = vue.groupes.find((g) => g.numero === numero);
   if (!groupe) throw new Error(`Groupe ${numero} introuvable dans le planning.`);
 
-  const cibles = groupe.membres.filter((m) => (options.forcer || !m.sent_at) && m.email);
+  const cibles = groupe.membres.filter((m) => m.email && (options.forcer || !m.sent_at || m.aPrevenir));
   const ignores = groupe.membres.length - cibles.length;
-  const result: EnvoiResult = { envoyes: 0, echecs: 0, ignores, erreurs: [] };
+  const result: EnvoiResult = { envoyes: 0, misesAJour: 0, echecs: 0, ignores, erreurs: [] };
   if (cibles.length === 0) return result;
 
   const mailer = createMailer();
@@ -341,6 +509,8 @@ export async function envoyerGroupe(numero: number, options: { forcer?: boolean;
   try {
     await mailer.transporter.verify();
     for (const [i, m] of cibles.entries()) {
+      // Déjà convoqué sur un autre créneau : version « nouveau créneau » de l'email.
+      const nouveauCreneau = m.ancienGroupe !== null;
       const input: ConvocationInput = {
         nom: m.nom,
         groupe: m.groupe,
@@ -348,6 +518,7 @@ export async function envoyerGroupe(numero: number, options: { forcer?: boolean;
         debut: m.debut,
         fin: m.fin,
         ...liensPresence(options.baseUrl, m.candidate_id),
+        ...(nouveauCreneau ? { ancien: `groupe ${m.ancienGroupe}, ${creneauLabel(m.ancienGroupe!)}`, confirme: m.rsvp === "oui" } : {}),
       };
       try {
         await mailer.transporter.sendMail({
@@ -358,11 +529,20 @@ export async function envoyerGroupe(numero: number, options: { forcer?: boolean;
           text: convocationTexte(input),
           html: convocationHtml(input),
         });
-        await db.execute({
-          sql: "UPDATE convocations SET sent_at = ?, sent_to = ?, send_error = NULL WHERE candidate_id = ?",
-          args: [new Date().toISOString(), m.email!, m.candidate_id],
-        });
+        const at = new Date().toISOString();
+        await db.execute(
+          nouveauCreneau
+            ? {
+                sql: "UPDATE convocations SET sent_at = ?, sent_to = ?, sent_groupe = ?, maj_at = ?, send_error = NULL WHERE candidate_id = ?",
+                args: [at, m.email!, m.groupe, at, m.candidate_id],
+              }
+            : {
+                sql: "UPDATE convocations SET sent_at = ?, sent_to = ?, sent_groupe = ?, send_error = NULL WHERE candidate_id = ?",
+                args: [at, m.email!, m.groupe, m.candidate_id],
+              },
+        );
         result.envoyes += 1;
+        if (nouveauCreneau) result.misesAJour += 1;
       } catch (err) {
         const msg = (err instanceof Error ? err.message : String(err)).slice(0, 500);
         await db.execute({ sql: "UPDATE convocations SET send_error = ? WHERE candidate_id = ?", args: [msg, m.candidate_id] });
@@ -377,11 +557,17 @@ export async function envoyerGroupe(numero: number, options: { forcer?: boolean;
   return result;
 }
 
-/** Envoie un exemple de convocation (groupe donné ou premier groupe) à une adresse de contrôle. */
-export async function envoyerExemple(to: string, baseUrl: string, numero?: number): Promise<{ groupe: number }> {
+export type TypeExemple = "convocation" | "nouveau-creneau";
+
+/**
+ * Envoie un exemple d'email (groupe donné ou premier groupe) à une adresse de contrôle :
+ * la convocation, ou l'email « nouveau créneau » envoyé après une réorganisation.
+ */
+export async function envoyerExemple(to: string, baseUrl: string, numero?: number, type: TypeExemple = "convocation"): Promise<{ groupe: number }> {
   const vue = await getPlanning();
   const groupe = vue.groupes.find((g) => g.numero === numero) ?? vue.groupes[0] ?? { ...creneaux()[0] };
   // Liens de démonstration : le jeton « exemple » n'ouvre aucune convocation réelle.
+  const ancienNumero = groupe.numero === 1 ? Math.min(2, creneaux().length) : groupe.numero - 1;
   const input: ConvocationInput = {
     nom: "Candidat(e) Test",
     groupe: groupe.numero,
@@ -389,6 +575,7 @@ export async function envoyerExemple(to: string, baseUrl: string, numero?: numbe
     debut: groupe.debut,
     fin: groupe.fin,
     ...liensPresence(baseUrl, "exemple"),
+    ...(type === "nouveau-creneau" ? { ancien: `groupe ${ancienNumero}, ${creneauLabel(ancienNumero)}`, confirme: false } : {}),
   };
   const mailer = createMailer();
   try {

@@ -62,7 +62,9 @@ async function connect(): Promise<Client> {
       sent_to TEXT,
       send_error TEXT,
       rsvp TEXT,
-      rsvp_at TEXT
+      rsvp_at TEXT,
+      sent_groupe INTEGER,
+      maj_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_candidates_created ON candidates(created_at);
     CREATE INDEX IF NOT EXISTS idx_candidates_email ON candidates(email);
@@ -82,6 +84,12 @@ async function migrate(client: Client): Promise<void> {
   const convCols = new Set(conv.rows.map((r) => String((r as Row).name)));
   if (!convCols.has("rsvp")) await client.execute("ALTER TABLE convocations ADD COLUMN rsvp TEXT");
   if (!convCols.has("rsvp_at")) await client.execute("ALTER TABLE convocations ADD COLUMN rsvp_at TEXT");
+  if (!convCols.has("sent_groupe")) {
+    await client.execute("ALTER TABLE convocations ADD COLUMN sent_groupe INTEGER");
+    // Convocations déjà parties : le créneau communiqué est celui du planning actuel.
+    await client.execute("UPDATE convocations SET sent_groupe = groupe WHERE sent_at IS NOT NULL AND sent_groupe IS NULL");
+  }
+  if (!convCols.has("maj_at")) await client.execute("ALTER TABLE convocations ADD COLUMN maj_at TEXT");
 }
 
 export function getDb(): Promise<Client> {
@@ -156,6 +164,10 @@ export type ConvocationRow = {
   /** Réponse du candidat depuis l'email : « oui » (présent), « non » (absent), null sans réponse. */
   rsvp: Rsvp | null;
   rsvp_at: string | null;
+  /** Groupe (créneau) indiqué dans le dernier email reçu ; différent de `groupe` après une réorganisation. */
+  sent_groupe: number | null;
+  /** Date du dernier email « nouveau créneau » (null si le candidat n'a reçu que sa convocation initiale). */
+  maj_at: string | null;
 };
 
 export type Rsvp = "oui" | "non";
@@ -247,6 +259,8 @@ export function rowToConvocation(r: Row): ConvocationRow {
     send_error: strOrNull(r.send_error),
     rsvp: r.rsvp === "oui" || r.rsvp === "non" ? r.rsvp : null,
     rsvp_at: strOrNull(r.rsvp_at),
+    sent_groupe: r.sent_groupe === null || r.sent_groupe === undefined ? null : Number(r.sent_groupe),
+    maj_at: strOrNull(r.maj_at),
   };
 }
 

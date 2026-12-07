@@ -5,6 +5,7 @@ import {
   envoyerConvocationTest,
   envoyerConvocations,
   planifierEntretiens,
+  reorganiserEntretiens,
   type ConvocationState,
 } from "@/lib/admin-actions";
 
@@ -41,21 +42,52 @@ export function PlanifierForm({ dejaPlanifie }: { dejaPlanifie: boolean }) {
   );
 }
 
-/** Bouton d'envoi des convocations d'un groupe, avec suivi pendant l'envoi. */
+/** Bouton « Réorganiser selon les réponses » : confirmés d'abord, puis sans réponse, puis absents. */
+export function ReorganiserForm({ aPrevenir }: { aPrevenir: number }) {
+  const [state, action, pending] = useActionState<ConvocationState, FormData>(reorganiserEntretiens, null);
+  return (
+    <form action={action} className="space-y-2">
+      <button
+        disabled={pending}
+        onClick={(e) => {
+          const msg =
+            "Réorganiser les groupes selon les réponses ?\n\nLes candidats qui ont confirmé passent dans les premiers groupes, puis ceux sans réponse, puis les absents." +
+            (aPrevenir ? `\n\n${aPrevenir} candidat(s) déjà convoqué(s) changeront de créneau : il faudra leur envoyer le nouveau créneau depuis leur groupe.` : "");
+          if (!window.confirm(msg)) e.preventDefault();
+        }}
+        className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-60"
+      >
+        {pending ? "Réorganisation en cours…" : "Réorganiser selon les réponses"}
+      </button>
+      <Feedback state={state} />
+    </form>
+  );
+}
+
+/** Bouton d'envoi des emails d'un groupe (convocations et nouveaux créneaux), avec suivi pendant l'envoi. */
 export function EnvoyerGroupeForm({
   groupe,
   aEnvoyer,
+  aPrevenir = 0,
   envoyes,
   desactive = false,
 }: {
   groupe: number;
+  /** Convocations à envoyer (jamais reçues). */
   aEnvoyer: number;
+  /** Emails « nouveau créneau » à envoyer (convoqués déplacés). */
+  aPrevenir?: number;
   envoyes: number;
   /** Vrai si l'envoi est impossible (configuration email manquante). */
   desactive?: boolean;
 }) {
   const [state, action, pending] = useActionState<ConvocationState, FormData>(envoyerConvocations, null);
-  const rienAEnvoyer = aEnvoyer === 0;
+  const total = aEnvoyer + aPrevenir;
+  const rienAEnvoyer = total === 0;
+  const detail = [
+    ...(aEnvoyer ? [`${aEnvoyer} convocation(s)`] : []),
+    ...(aPrevenir ? [`${aPrevenir} nouveau(x) créneau(x)`] : []),
+  ].join(" et ");
   if (desactive) {
     return (
       <button disabled className="cursor-not-allowed rounded-lg bg-zinc-300 px-4 py-2 text-sm font-semibold text-white">
@@ -83,11 +115,19 @@ export function EnvoyerGroupeForm({
         <button
           disabled={pending || rienAEnvoyer}
           onClick={(e) => {
-            if (!window.confirm(`Envoyer ${aEnvoyer} convocation(s) aux candidats du groupe ${groupe} ?`)) e.preventDefault();
+            if (!window.confirm(`Envoyer ${detail} aux candidats du groupe ${groupe} ?`)) e.preventDefault();
           }}
           className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {pending ? "Envoi en cours… ne fermez pas la page" : rienAEnvoyer ? "Convocations envoyées ✓" : `Envoyer ${aEnvoyer} convocation(s)`}
+          {pending
+            ? "Envoi en cours… ne fermez pas la page"
+            : rienAEnvoyer
+              ? "Tout est envoyé ✓"
+              : aEnvoyer && !aPrevenir
+                ? `Envoyer ${aEnvoyer} convocation(s)`
+                : !aEnvoyer && aPrevenir
+                  ? `Envoyer ${aPrevenir} nouveau(x) créneau(x)`
+                  : `Envoyer ${total} emails (${detail})`}
         </button>
       </div>
       <Feedback state={state} />
@@ -95,7 +135,7 @@ export function EnvoyerGroupeForm({
   );
 }
 
-/** Envoi d'un exemple de convocation à une adresse de contrôle. */
+/** Envoi d'un exemple d'email (convocation ou nouveau créneau) à une adresse de contrôle. */
 export function TestConvocationForm({ groupes }: { groupes: number[] }) {
   const [state, action, pending] = useActionState<ConvocationState, FormData>(envoyerConvocationTest, null);
   return (
@@ -110,6 +150,13 @@ export function TestConvocationForm({ groupes }: { groupes: number[] }) {
             placeholder="vous@exemple.com"
             className="mt-1 block w-64 rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900"
           />
+        </label>
+        <label className="block text-xs font-medium text-zinc-600">
+          Email
+          <select name="type" className="mt-1 block rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-900">
+            <option value="convocation">Convocation</option>
+            <option value="nouveau-creneau">Nouveau créneau (après réorganisation)</option>
+          </select>
         </label>
         {groupes.length > 0 && (
           <label className="block text-xs font-medium text-zinc-600">
