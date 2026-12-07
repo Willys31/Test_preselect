@@ -48,6 +48,20 @@ async function connect(): Promise<Client> {
       key TEXT PRIMARY KEY,
       value TEXT
     );
+    CREATE TABLE IF NOT EXISTS convocations (
+      candidate_id TEXT PRIMARY KEY REFERENCES candidates(id) ON DELETE CASCADE,
+      groupe INTEGER NOT NULL,
+      date TEXT NOT NULL,
+      jour TEXT NOT NULL,
+      debut TEXT NOT NULL,
+      fin TEXT NOT NULL,
+      rang INTEGER NOT NULL,
+      note REAL NOT NULL,
+      planned_at TEXT NOT NULL,
+      sent_at TEXT,
+      sent_to TEXT,
+      send_error TEXT
+    );
     CREATE INDEX IF NOT EXISTS idx_candidates_created ON candidates(created_at);
     CREATE INDEX IF NOT EXISTS idx_candidates_email ON candidates(email);
   `);
@@ -108,6 +122,32 @@ export type Candidate = {
 };
 
 export type AiStatus = "pending" | "running" | "done" | "error" | "skipped";
+
+/** Place d'un candidat dans le planning des entretiens, et suivi de l'envoi de sa convocation. */
+export type ConvocationRow = {
+  candidate_id: string;
+  /** Numéro du groupe (1 = meilleures notes). */
+  groupe: number;
+  /** « 2026-12-08 » */
+  date: string;
+  /** « mardi 8 décembre 2026 » */
+  jour: string;
+  /** « 08:30 » */
+  debut: string;
+  /** « 10:00 » */
+  fin: string;
+  /** Position dans le groupe (1 à 20). */
+  rang: number;
+  /** Note /10 au moment de la planification. */
+  note: number;
+  planned_at: string;
+  /** Date d'envoi de la convocation (null tant qu'elle n'est pas partie). */
+  sent_at: string | null;
+  /** Adresse à laquelle la convocation a été envoyée. */
+  sent_to: string | null;
+  /** Dernière erreur d'envoi (null si aucun échec ou après un envoi réussi). */
+  send_error: string | null;
+};
 
 export type Submission = {
   id: string;
@@ -177,6 +217,23 @@ export function rowToSubmission(r: Row): Submission {
     auto_submitted: Number(r.auto_submitted ?? 0) === 1,
     late: Number(r.late ?? 0) === 1,
     created_at: str(r.created_at),
+  };
+}
+
+export function rowToConvocation(r: Row): ConvocationRow {
+  return {
+    candidate_id: str(r.candidate_id),
+    groupe: Number(r.groupe ?? 0),
+    date: str(r.date),
+    jour: str(r.jour),
+    debut: str(r.debut),
+    fin: str(r.fin),
+    rang: Number(r.rang ?? 0),
+    note: Number(r.note ?? 0),
+    planned_at: str(r.planned_at),
+    sent_at: strOrNull(r.sent_at),
+    sent_to: strOrNull(r.sent_to),
+    send_error: strOrNull(r.send_error),
   };
 }
 

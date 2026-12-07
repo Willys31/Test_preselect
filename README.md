@@ -29,6 +29,7 @@ document de référence, et le correcteur retrouve notes, alertes et décision d
 - Tableau des candidats : email d'envoi et lot, nom et numéro déclarés, statut (non ouvert / en cours et verrouillé / rendu), score QCM, score des ouvertes, total, décision (seuils du document), alertes (Q4 éliminatoire, Q5 forte), sorties d'onglet, envoi automatique, hors délai.
 - Fiche candidat : copie complète, avis IA par question ouverte avec justification, notation manuelle qui prime sur l'IA, relance de la notation IA, déverrouillage du lien ou nouvelle tentative, suppression.
 - Export CSV des résultats et CSV des liens (compatibles Excel), filtrables par lot.
+- Convocations aux entretiens (`/admin/entretiens`) : planning des retenus en groupes de 20 par créneau de 1h30, enregistré en base, envoi des convocations par groupe depuis la plateforme, suivi par candidat, CSV pour les jurys.
 
 ## Installation
 
@@ -146,6 +147,29 @@ un créneau de 1h30 par groupe (8h30, 10h00, 11h30, pause de 13h à 14h, puis 14
 Les jours, les créneaux et la taille des groupes sont réglés en haut de `lib/entretiens.ts`.
 Les candidats sont classés par note décroissante (à note égale, par ordre alphabétique) : les
 meilleures notes forment le groupe 1.
+
+### Depuis l'espace correcteur (`/admin/entretiens`)
+
+1. **Générer le planning** : calcule les groupes à partir des retenus actuels (base de données, pas besoin
+   d'export) et les enregistre dans la table `convocations`. Les groupes s'affichent avec jour, horaire,
+   candidats, téléphone, email, note et état de la convocation. Un bouton « CSV du planning (jurys) » exporte
+   la feuille d'émargement.
+2. **M'envoyer un exemple** : reçoit la convocation telle que la verra un candidat du groupe choisi.
+3. **Envoyer N convocation(s)**, groupe par groupe : un email par candidat (expéditeur `MAIL_FROM`), chaque envoi
+   noté aussitôt en base. Un nouveau clic n'écrit qu'à ceux qui n'ont pas encore reçu leur convocation (échecs
+   compris) ; « Renvoyer à tous » force un nouvel envoi après confirmation.
+
+Règles : un candidat **déjà convoqué garde son groupe et son horaire** quoi qu'il arrive (changement de note,
+décision modifiée) ; « Mettre à jour le planning » ne recalcule que les places non encore envoyées et signale
+les nouveaux retenus à placer, les retenus sans adresse email (à contacter autrement) et les convoqués qui ne
+sont plus « retenu ». Les variables SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`,
+`MAIL_FROM_NAME`) doivent être définies sur Vercel ; la page le rappelle si l'une manque.
+
+### En ligne de commande (alternative)
+
+Les scripts ci-dessous font la même chose depuis l'export CSV des résultats, avec leur propre journal
+(`convocations/journal-convocations.csv`), indépendant de la base : n'utilisez pas les deux canaux pour un
+même groupe, sinon des candidats recevraient deux convocations.
 
 1. Exporter les résultats depuis `/admin` (« Exporter CSV ») et placer le fichier dans `convocations/`
    (dossier exclu de git : il contient des données personnelles).

@@ -13,9 +13,13 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             <span className="text-sm font-semibold text-zinc-900">Espace correcteur</span>
           </Link>
           {authed && (
-            <form action={logout}>
-              <button className="text-sm text-zinc-600 hover:text-zinc-900">Se déconnecter</button>
-            </form>
+            <nav className="flex items-center gap-4 text-sm">
+              <Link href="/admin" className="text-zinc-600 hover:text-zinc-900">Candidats</Link>
+              <Link href="/admin/entretiens" className="text-zinc-600 hover:text-zinc-900">Entretiens</Link>
+              <form action={logout}>
+                <button className="text-zinc-600 hover:text-zinc-900">Se déconnecter</button>
+              </form>
+            </nav>
           )}
         </div>
       </header>

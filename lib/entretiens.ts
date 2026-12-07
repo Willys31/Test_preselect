@@ -74,7 +74,8 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-function titleCase(s: string): string {
+/** « KONÉ aya-marie » → « Koné Aya-Marie ». */
+export function titleCase(s: string): string {
   return s
     .trim()
     .replace(/\s+/g, " ")
@@ -85,7 +86,7 @@ function titleCase(s: string): string {
 const IVORIAN_RE = /^\+225\d{10}$/;
 
 /** Numéro déclaré au démarrage du test, ou celui du fichier d'invitation s'il est mal saisi. */
-function pickPhone(declared: string, invited: string): { phone: string; fallback: boolean } {
+export function pickPhone(declared: string, invited: string): { phone: string; fallback: boolean } {
   const d = normalizePhone(declared);
   if (d && IVORIAN_RE.test(d)) return { phone: formatPhone(d), fallback: false };
   const f = normalizePhone(invited.replace(/^'/, ""));

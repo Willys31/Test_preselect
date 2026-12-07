@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { checkPassword, clearAdminCookie, requireAdmin, setAdminCookie } from "./auth";
 import { findCandidateById, findSubmissionByCandidate, getDb, type Candidate } from "./db";
+import { envoyerExemple, envoyerGroupe, planifier } from "./convocations";
 import { localInputToIso, saveClosesAt } from "./deadline";
 import { gradeSubmission } from "./grader";
 import { generateLinks, parseEmails } from "./links";
@@ -97,6 +98,7 @@ export async function deleteCandidate(formData: FormData): Promise<void> {
   await db.batch(
     [
       { sql: "DELETE FROM submissions WHERE candidate_id = ?", args: [id] },
+      { sql: "DELETE FROM convocations WHERE candidate_id = ?", args: [id] },
       { sql: "DELETE FROM candidates WHERE id = ?", args: [id] },
     ],
     "write",
@@ -159,4 +161,68 @@ export async function saveManualGrades(_prev: FormState, formData: FormData): Pr
   revalidatePath("/admin");
   revalidatePath(`/admin/candidats/${candidateId}`);
   return { ok: true, message: "Notes enregistrées." };
+}
+
+// ---------- Convocations aux entretiens ----------
+
+export type ConvocationState = { ok: boolean; message: string; details?: string[] } | null;
+
+const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Calcule (ou met à jour) le planning des entretiens à partir des retenus actuels. */
+export async function planifierEntretiens(): Promise<ConvocationState> {
+  await requireAdmin();
+  try {
+    const r = await planifier();
+    revalidatePath("/admin/entretiens");
+    if (r.places === 0) return { ok: false, message: "Aucun candidat « Retenu en priorité » pour le moment : rien à planifier." };
+    const details: string[] = [];
+    if (r.conserves) details.push(`${r.conserves} candidat(s) déjà convoqué(s) ont gardé leur créneau.`);
+    if (r.sansEmail.length) details.push(`Sans adresse email (convocation impossible par ce canal) : ${r.sansEmail.join(", ")}.`);
+    if (r.plusRetenus.length) details.push(`Déjà convoqué(s) mais plus « retenu » aujourd'hui : ${r.plusRetenus.join(", ")}.`);
+    return { ok: true, message: `Planning à jour : ${r.places} candidat(s) répartis en ${r.groupes} groupe(s).`, details };
+  } catch (err) {
+    return { ok: false, message: errorMessage(err) };
+  }
+}
+
+/** Envoie les convocations d'un groupe à ceux qui ne l'ont pas encore reçue (ou à tous avec « forcer »). */
+export async function envoyerConvocations(_prev: ConvocationState, formData: FormData): Promise<ConvocationState> {
+  await requireAdmin();
+  const numero = Number(formData.get("groupe"));
+  const forcer = String(formData.get("forcer") ?? "") === "1";
+  if (!Number.isInteger(numero) || numero < 1) return { ok: false, message: "Groupe invalide." };
+  try {
+    const r = await envoyerGroupe(numero, { forcer });
+    revalidatePath("/admin/entretiens");
+    if (r.envoyes === 0 && r.echecs === 0) {
+      return { ok: true, message: `Groupe ${numero} : tout le monde a déjà reçu sa convocation (ou n'a pas d'adresse email).` };
+    }
+    return {
+      ok: r.echecs === 0,
+      message: `Groupe ${numero} : ${r.envoyes} convocation(s) envoyée(s)` + (r.echecs ? `, ${r.echecs} échec(s) — cliquez à nouveau pour réessayer.` : "."),
+      details: r.erreurs,
+    };
+  } catch (err) {
+    revalidatePath("/admin/entretiens");
+    return { ok: false, message: errorMessage(err) };
+  }
+}
+
+/** Envoie un exemple de convocation à une adresse de contrôle, aucun candidat contacté. */
+export async function envoyerConvocationTest(_prev: ConvocationState, formData: FormData): Promise<ConvocationState> {
+  await requireAdmin();
+  const to = String(formData.get("email") ?? "").trim();
+  const numero = Number(formData.get("groupe"));
+  if (!EMAIL_RE.test(to)) return { ok: false, message: "Adresse email invalide." };
+  try {
+    const r = await envoyerExemple(to, Number.isInteger(numero) && numero > 0 ? numero : undefined);
+    return { ok: true, message: `Exemple (groupe ${r.groupe}) envoyé à ${to}.` };
+  } catch (err) {
+    return { ok: false, message: errorMessage(err) };
+  }
 }

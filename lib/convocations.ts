@@ -1,0 +1,339 @@
+import {
+  convocationHtml,
+  convocationSujet,
+  convocationTexte,
+  modeleProvisoire,
+  type ConvocationInput,
+} from "./convocation-email";
+import {
+  getDb,
+  getSetting,
+  listCandidatesWithSubmissions,
+  rowToConvocation,
+  setSetting,
+  type Candidate,
+  type ConvocationRow,
+  type Row,
+  type Submission,
+} from "./db";
+import { CRENEAUX_JOUR, JOURS_ENTRETIEN, TAILLE_GROUPE, pickPhone, titleCase, type Groupe } from "./entretiens";
+import { createMailer } from "./mailer";
+import { computeResult } from "./results";
+
+/**
+ * Convocations aux entretiens depuis l'espace correcteur.
+ *
+ * 1. « Générer le planning » : les candidats actuellement « retenus » sont classés par
+ *    note décroissante et répartis en groupes de TAILLE_GROUPE, un créneau par groupe
+ *    (jours et créneaux dans lib/entretiens.ts). Le planning est enregistré en base.
+ *    Un candidat déjà convoqué garde sa place quoi qu'il arrive : seules les places
+ *    non encore envoyées sont recalculées.
+ * 2. « Envoyer les convocations » (par groupe) : un email par candidat, noté aussitôt
+ *    en base ; relancer n'écrit qu'à ceux qui n'ont pas encore reçu la leur.
+ */
+
+const PLANNED_AT_KEY = "planning_entretiens_at";
+/** Pause entre deux emails (ménage la limite d'envoi de l'hébergeur). */
+const DELAY_MS = 400;
+
+export type Creneau = { numero: number; date: string; jour: string; debut: string; fin: string };
+
+/** Tous les créneaux disponibles, dans l'ordre de remplissage (groupe 1 = premier créneau). */
+export function creneaux(): Creneau[] {
+  return JOURS_ENTRETIEN.flatMap((j) => CRENEAUX_JOUR.map(([debut, fin]) => ({ date: j.date, jour: j.label, debut, fin }))).map(
+    (c, i) => ({ numero: i + 1, ...c }),
+  );
+}
+
+export function capacite(): number {
+  return creneaux().length * TAILLE_GROUPE;
+}
+
+// ---------- Candidats retenus (état actuel) ----------
+
+export type Retenu = { candidate: Candidate; note: number; nom: string; telephone: string };
+
+function displayName(c: Candidate): string {
+  const raw = (c.name ?? c.invite_name ?? "").trim();
+  return raw ? titleCase(raw) : (c.email ?? "Candidat");
+}
+
+function displayPhone(c: Candidate): string {
+  return pickPhone(c.phone ?? "", c.invite_phone ?? "").phone;
+}
+
+type CandidateRow = { candidate: Candidate; submission: Submission | null };
+
+/** Candidats dont la décision actuelle est « Retenu en priorité », avec leur note. */
+export async function listRetenus(rows?: CandidateRow[]): Promise<Retenu[]> {
+  rows ??= await listCandidatesWithSubmissions();
+  const out: Retenu[] = [];
+  for (const { candidate, submission } of rows) {
+    if (!submission) continue;
+    const r = computeResult(submission);
+    if (r.decision?.code !== "retenu" || r.total === null) continue;
+    out.push({ candidate, note: r.total, nom: displayName(candidate), telephone: displayPhone(candidate) });
+  }
+  return out;
+}
+
+// ---------- Planning enregistré ----------
+
+export async function listConvocations(): Promise<ConvocationRow[]> {
+  const db = await getDb();
+  const res = await db.execute("SELECT * FROM convocations ORDER BY groupe, rang");
+  return res.rows.map((r) => rowToConvocation(r as Row));
+}
+
+export async function getPlannedAt(): Promise<string | null> {
+  return getSetting(PLANNED_AT_KEY);
+}
+
+export type PlanificationResult = {
+  groupes: number;
+  places: number;
+  conserves: number;
+  /** Retenus sans adresse email : planifiés, mais la convocation ne pourra pas partir. */
+  sansEmail: string[];
+  /** Déjà convoqués dont la décision n'est plus « retenu » : gardés dans leur groupe. */
+  plusRetenus: string[];
+};
+
+/**
+ * (Re)calcule le planning : garde les candidats déjà convoqués à leur place, retire les
+ * places non envoyées, puis remplit les sièges libres avec les retenus actuels par note.
+ */
+export async function planifier(): Promise<PlanificationResult> {
+  const db = await getDb();
+  const [rows, existants] = await Promise.all([listCandidatesWithSubmissions(), listConvocations()]);
+  const retenus = await listRetenus(rows);
+  const retenuById = new Map(retenus.map((r) => [r.candidate.id, r]));
+  const candidatById = new Map(rows.map((r) => [r.candidate.id, r.candidate]));
+  const slots = creneaux();
+
+  // Un candidat supprimé disparaît du planning ; un candidat déjà convoqué garde sa place.
+  const fixes = existants.filter((e) => e.sent_at !== null && candidatById.has(e.candidate_id));
+  const fixesIds = new Set(fixes.map((f) => f.candidate_id));
+
+  const sieges = new Map<number, number>();
+  for (const f of fixes) sieges.set(f.groupe, (sieges.get(f.groupe) ?? 0) + 1);
+
+  // Note décroissante, puis ordre alphabétique : les meilleures notes forment le groupe 1.
+  const aPlacer = retenus
+    .filter((r) => !fixesIds.has(r.candidate.id))
+    .map((r) => ({ id: r.candidate.id, nom: r.nom, note: r.note }))
+    .sort((a, b) => b.note - a.note || a.nom.localeCompare(b.nom, "fr", { sensitivity: "base" }));
+
+  const nouveaux: { id: string; groupe: number; note: number }[] = [];
+  let g = 1;
+  for (const c of aPlacer) {
+    while (g <= slots.length && (sieges.get(g) ?? 0) >= TAILLE_GROUPE) g += 1;
+    if (g > slots.length) {
+      throw new Error(
+        `${retenus.length} retenus pour ${capacite()} places (${slots.length} créneaux de ${TAILLE_GROUPE}) : ajoutez un jour ou des créneaux dans lib/entretiens.ts.`,
+      );
+    }
+    nouveaux.push({ id: c.id, groupe: g, note: c.note });
+    sieges.set(g, (sieges.get(g) ?? 0) + 1);
+  }
+
+  // Rang dans chaque groupe : note décroissante puis nom, convoqués et nouveaux confondus.
+  const membres = [
+    ...fixes.map((f) => ({
+      id: f.candidate_id,
+      groupe: f.groupe,
+      note: retenuById.get(f.candidate_id)?.note ?? f.note,
+      nom: displayName(candidatById.get(f.candidate_id)!),
+    })),
+    ...nouveaux.map((n) => ({ ...n, nom: retenuById.get(n.id)?.nom ?? "" })),
+  ];
+  const rang = new Map<string, number>();
+  for (const slot of slots) {
+    membres
+      .filter((m) => m.groupe === slot.numero)
+      .sort((a, b) => b.note - a.note || a.nom.localeCompare(b.nom, "fr", { sensitivity: "base" }))
+      .forEach((m, i) => rang.set(m.id, i + 1));
+  }
+
+  const now = new Date().toISOString();
+  const stmts: { sql: string; args: (string | number | null)[] }[] = [
+    { sql: "DELETE FROM convocations WHERE sent_at IS NULL", args: [] },
+  ];
+  for (const f of fixes) stmts.push({ sql: "UPDATE convocations SET rang = ? WHERE candidate_id = ?", args: [rang.get(f.candidate_id) ?? f.rang, f.candidate_id] });
+  for (const n of nouveaux) {
+    const slot = slots[n.groupe - 1];
+    stmts.push({
+      sql: "INSERT INTO convocations (candidate_id, groupe, date, jour, debut, fin, rang, note, planned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      args: [n.id, n.groupe, slot.date, slot.jour, slot.debut, slot.fin, rang.get(n.id) ?? 0, n.note, now],
+    });
+  }
+  // Lignes orphelines (candidat supprimé) : on nettoie.
+  stmts.push({ sql: "DELETE FROM convocations WHERE candidate_id NOT IN (SELECT id FROM candidates)", args: [] });
+  await db.batch(stmts, "write");
+  await setSetting(PLANNED_AT_KEY, now);
+
+  const nbGroupes = Math.max(0, ...fixes.map((f) => f.groupe), ...nouveaux.map((n) => n.groupe));
+  return {
+    groupes: nbGroupes,
+    places: fixes.length + nouveaux.length,
+    conserves: fixes.length,
+    sansEmail: retenus.filter((r) => !r.candidate.email).map((r) => r.nom),
+    plusRetenus: fixes.filter((f) => !retenuById.has(f.candidate_id)).map((f) => displayName(candidatById.get(f.candidate_id)!)),
+  };
+}
+
+// ---------- Vue pour la page ----------
+
+export type Membre = ConvocationRow & {
+  nom: string;
+  email: string | null;
+  telephone: string;
+  /** Vrai si la décision actuelle est toujours « retenu ». */
+  toujoursRetenu: boolean;
+};
+
+export type GroupeVue = Creneau & {
+  membres: Membre[];
+  envoyes: number;
+  /** Convocations qui peuvent partir : pas encore envoyées, avec une adresse. */
+  aEnvoyer: number;
+  sansEmail: number;
+  echecs: number;
+};
+
+export type PlanningVue = {
+  plannedAt: string | null;
+  groupes: GroupeVue[];
+  retenus: number;
+  /** Retenus actuels absents du planning : il faut le mettre à jour. */
+  nonPlanifies: number;
+  capacite: number;
+};
+
+export async function getPlanning(): Promise<PlanningVue> {
+  const [rows, convocations, plannedAt] = await Promise.all([listCandidatesWithSubmissions(), listConvocations(), getPlannedAt()]);
+  const byId = new Map(rows.map((r) => [r.candidate.id, r]));
+  const retenusIds = new Set<string>();
+  for (const r of rows) {
+    if (r.submission && computeResult(r.submission).decision?.code === "retenu") retenusIds.add(r.candidate.id);
+  }
+
+  const groupes: GroupeVue[] = [];
+  for (const slot of creneaux()) {
+    const membres: Membre[] = convocations
+      .filter((c) => c.groupe === slot.numero && byId.has(c.candidate_id))
+      .map((c) => {
+        const cand = byId.get(c.candidate_id)!.candidate;
+        return { ...c, nom: displayName(cand), email: cand.email, telephone: displayPhone(cand), toujoursRetenu: retenusIds.has(cand.id) };
+      })
+      .sort((a, b) => a.rang - b.rang);
+    if (membres.length === 0) continue;
+    groupes.push({
+      ...slot,
+      membres,
+      envoyes: membres.filter((m) => m.sent_at).length,
+      aEnvoyer: membres.filter((m) => !m.sent_at && m.email).length,
+      sansEmail: membres.filter((m) => !m.email).length,
+      echecs: membres.filter((m) => !m.sent_at && m.send_error).length,
+    });
+  }
+  const planifies = new Set(convocations.map((c) => c.candidate_id));
+  return {
+    plannedAt,
+    groupes,
+    retenus: retenusIds.size,
+    nonPlanifies: [...retenusIds].filter((id) => !planifies.has(id)).length,
+    capacite: capacite(),
+  };
+}
+
+/** Planning au format des scripts (lib/entretiens.ts), pour le CSV des jurys. */
+export function versGroupes(vue: PlanningVue): Groupe[] {
+  return vue.groupes.map((g) => ({
+    numero: g.numero,
+    date: g.date,
+    jour: g.jour,
+    debut: g.debut,
+    fin: g.fin,
+    candidats: g.membres.map((m) => ({ nom: m.nom, email: m.email ?? "", telephone: m.telephone, note: m.note })),
+  }));
+}
+
+// ---------- Envoi ----------
+
+export type EnvoiResult = { envoyes: number; echecs: number; ignores: number; erreurs: string[] };
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((res) => setTimeout(res, ms));
+}
+
+/**
+ * Envoie la convocation aux membres du groupe qui ne l'ont pas encore reçue.
+ * Chaque résultat est écrit en base immédiatement : si l'opération est interrompue,
+ * un nouveau clic reprend là où elle s'est arrêtée.
+ */
+export async function envoyerGroupe(numero: number, options: { forcer?: boolean } = {}): Promise<EnvoiResult> {
+  if (modeleProvisoire()) throw new Error("Le texte de la convocation contient encore « À COMPLÉTER » (lib/convocation-email.ts).");
+  const vue = await getPlanning();
+  const groupe = vue.groupes.find((g) => g.numero === numero);
+  if (!groupe) throw new Error(`Groupe ${numero} introuvable dans le planning.`);
+
+  const cibles = groupe.membres.filter((m) => (options.forcer || !m.sent_at) && m.email);
+  const ignores = groupe.membres.length - cibles.length;
+  const result: EnvoiResult = { envoyes: 0, echecs: 0, ignores, erreurs: [] };
+  if (cibles.length === 0) return result;
+
+  const mailer = createMailer();
+  const db = await getDb();
+  try {
+    await mailer.transporter.verify();
+    for (const [i, m] of cibles.entries()) {
+      const input: ConvocationInput = { nom: m.nom, groupe: m.groupe, jour: m.jour, debut: m.debut, fin: m.fin };
+      try {
+        await mailer.transporter.sendMail({
+          from: { name: mailer.fromName, address: mailer.from },
+          to: m.email!,
+          replyTo: mailer.from,
+          subject: convocationSujet(input),
+          text: convocationTexte(input),
+          html: convocationHtml(input),
+        });
+        await db.execute({
+          sql: "UPDATE convocations SET sent_at = ?, sent_to = ?, send_error = NULL WHERE candidate_id = ?",
+          args: [new Date().toISOString(), m.email!, m.candidate_id],
+        });
+        result.envoyes += 1;
+      } catch (err) {
+        const msg = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+        await db.execute({ sql: "UPDATE convocations SET send_error = ? WHERE candidate_id = ?", args: [msg, m.candidate_id] });
+        result.echecs += 1;
+        result.erreurs.push(`${m.nom} <${m.email}> : ${msg}`);
+      }
+      if (i < cibles.length - 1) await sleep(DELAY_MS);
+    }
+  } finally {
+    mailer.transporter.close();
+  }
+  return result;
+}
+
+/** Envoie un exemple de convocation (groupe donné ou premier groupe) à une adresse de contrôle. */
+export async function envoyerExemple(to: string, numero?: number): Promise<{ groupe: number }> {
+  const vue = await getPlanning();
+  const groupe = vue.groupes.find((g) => g.numero === numero) ?? vue.groupes[0] ?? { ...creneaux()[0] };
+  const input: ConvocationInput = { nom: "Candidat(e) Test", groupe: groupe.numero, jour: groupe.jour, debut: groupe.debut, fin: groupe.fin };
+  const mailer = createMailer();
+  try {
+    await mailer.transporter.sendMail({
+      from: { name: mailer.fromName, address: mailer.from },
+      to,
+      replyTo: mailer.from,
+      subject: `[TEST] ${convocationSujet(input)}`,
+      text: convocationTexte(input),
+      html: convocationHtml(input),
+    });
+  } finally {
+    mailer.transporter.close();
+  }
+  return { groupe: groupe.numero };
+}

@@ -135,6 +135,12 @@ export default async function AdminPage({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Link
+              href="/admin/entretiens"
+              className="rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-800"
+            >
+              Convocations aux entretiens →
+            </Link>
             <a
               href={lot ? `/admin/liens?lot=${encodeURIComponent(lot)}` : "/admin/liens"}
               className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50"
