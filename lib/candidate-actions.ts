@@ -6,11 +6,12 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
 import { deviceMatches, setDeviceCookie } from "./auth";
+import { getBaseUrl } from "./base-url";
 import { findCandidateByToken, findSubmissionByCandidate, getDb } from "./db";
 import { formatClosesAt, getClosesAt, isClosed } from "./deadline";
 import { gradeSubmission } from "./grader";
 import { normalizePhone } from "./phone";
-import { enregistrerPresence, findConvocationByRsvpToken } from "./convocations";
+import { enregistrerPresence, envoyerConfirmationCreneau, findConvocationByRsvpToken } from "./convocations";
 import { getQuotaStatus, QUOTA_REACHED_MESSAGE } from "./quota";
 import {
   detectMcqAlerts,
@@ -187,7 +188,16 @@ export async function repondrePresence(formData: FormData): Promise<void> {
   if (reponse !== "oui" && reponse !== "non") return;
   const conv = await findConvocationByRsvpToken(token);
   if (!conv || conv.closes) return;
-  await enregistrerPresence(conv.candidate_id, reponse);
+  const res = await enregistrerPresence(conv.candidate_id, reponse);
+  if (res.creneauAttribue) {
+    // Session de rattrapage : le créneau vient d'être attribué, on le confirme par email.
+    const baseUrl = await getBaseUrl();
+    after(() =>
+      envoyerConfirmationCreneau(conv.candidate_id, baseUrl).catch((err) =>
+        console.error("repondrePresence: email de confirmation non envoyé", err instanceof Error ? err.message : err),
+      ),
+    );
+  }
   revalidatePath("/admin/entretiens");
   redirect(`/presence/${encodeURIComponent(token)}?merci=1`);
 }

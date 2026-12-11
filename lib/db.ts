@@ -64,7 +64,8 @@ async function connect(): Promise<Client> {
       rsvp TEXT,
       rsvp_at TEXT,
       sent_groupe INTEGER,
-      maj_at TEXT
+      maj_at TEXT,
+      attente INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS idx_candidates_created ON candidates(created_at);
     CREATE INDEX IF NOT EXISTS idx_candidates_email ON candidates(email);
@@ -90,6 +91,7 @@ async function migrate(client: Client): Promise<void> {
     await client.execute("UPDATE convocations SET sent_groupe = groupe WHERE sent_at IS NOT NULL AND sent_groupe IS NULL");
   }
   if (!convCols.has("maj_at")) await client.execute("ALTER TABLE convocations ADD COLUMN maj_at TEXT");
+  if (!convCols.has("attente")) await client.execute("ALTER TABLE convocations ADD COLUMN attente INTEGER NOT NULL DEFAULT 0");
 }
 
 export function getDb(): Promise<Client> {
@@ -168,6 +170,11 @@ export type ConvocationRow = {
   sent_groupe: number | null;
   /** Date du dernier email « nouveau créneau » (null si le candidat n'a reçu que sa convocation initiale). */
   maj_at: string | null;
+  /**
+   * Session de rattrapage : vrai tant que le candidat n'a pas de créneau attribué. Les créneaux
+   * sont donnés dans l'ordre des confirmations ; `groupe` est alors provisoire (premier créneau du jour).
+   */
+  attente: boolean;
 };
 
 export type Rsvp = "oui" | "non";
@@ -261,6 +268,7 @@ export function rowToConvocation(r: Row): ConvocationRow {
     rsvp_at: strOrNull(r.rsvp_at),
     sent_groupe: r.sent_groupe === null || r.sent_groupe === undefined ? null : Number(r.sent_groupe),
     maj_at: strOrNull(r.maj_at),
+    attente: Number(r.attente ?? 0) === 1,
   };
 }
 

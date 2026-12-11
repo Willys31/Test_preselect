@@ -46,7 +46,7 @@ export default async function EntretiensPage() {
           <h1 className="mt-1 text-2xl font-bold text-zinc-900">Convocations aux entretiens</h1>
           <p className="text-sm text-zinc-600">
             Les candidats « Retenu en priorité » sont répartis par note décroissante en groupes de {TAILLE_GROUPE}, un créneau de 1h30 par
-            groupe, sur {JOURS_ENTRETIEN.map((j) => j.label).join(" et ")} ({vue.capacite} places).
+            groupe, sur {new Intl.ListFormat("fr", { type: "conjunction" }).format(JOURS_ENTRETIEN.map((j) => j.label))} ({vue.capacite} places).
           </p>
         </div>
         {vue.groupes.length > 0 && (
@@ -176,6 +176,75 @@ export default async function EntretiensPage() {
           </p>
           <div className="mt-3">
             <TestConvocationForm groupes={vue.groupes.map((g) => g.numero)} />
+          </div>
+        </section>
+      )}
+
+      {vue.rattrapage.enAttente.length > 0 && (
+        <section className="rounded-2xl border border-sky-200 bg-white shadow-sm">
+          <div className="border-b border-sky-100 bg-sky-50/60 px-5 py-4">
+            <h2 className="text-base font-semibold text-zinc-900">Session de rattrapage · {vue.rattrapage.jour}</h2>
+            <p className="mt-0.5 text-sm text-zinc-600">
+              Candidats relancés (absents ou sans réponse à la première convocation). Leur créneau est attribué au moment où ils
+              cliquent « Je confirme ma présence », dans l&apos;ordre des confirmations ({TAILLE_GROUPE} par créneau) : ils rejoignent alors
+              les groupes du {vue.rattrapage.jour} ci-dessous et reçoivent un email avec leur horaire.
+            </p>
+            <p className="mt-1 text-xs text-zinc-500">
+              {vue.rattrapage.enAttente.filter((m) => m.rsvp !== "non").length} en attente de réponse ·{" "}
+              <span className="text-red-700">{vue.rattrapage.enAttente.filter((m) => m.rsvp === "non").length} ne viendront pas</span> ·{" "}
+              <span className="text-emerald-700">
+                {vue.groupes.filter((g) => g.date === vue.rattrapage.date).reduce((n, g) => n + g.presents, 0)} confirmé(s) avec créneau
+              </span>{" "}
+              · {vue.rattrapage.places} places
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500">
+                <tr>
+                  <th className="px-4 py-2">Candidat</th>
+                  <th className="px-4 py-2">Téléphone</th>
+                  <th className="px-4 py-2">Email</th>
+                  <th className="px-4 py-2 text-center">Note /10</th>
+                  <th className="px-4 py-2">Relance</th>
+                  <th className="px-4 py-2">Réponse</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {vue.rattrapage.enAttente.map((m) => (
+                  <tr key={m.candidate_id} className="align-top hover:bg-zinc-50/60">
+                    <td className="px-4 py-2">
+                      <Link href={`/admin/candidats/${m.candidate_id}`} className="font-medium text-zinc-900 hover:underline">
+                        {m.nom}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-2 text-zinc-700">{m.telephone || "—"}</td>
+                    <td className="px-4 py-2 text-zinc-700">{m.email ?? <span className="italic text-amber-700">aucune adresse</span>}</td>
+                    <td className="px-4 py-2 text-center font-semibold">{formatNote(m.note)}</td>
+                    <td className="px-4 py-2 text-xs">
+                      {m.maj_at ? (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-800">✉️ envoyée le {dateHeure(m.maj_at)}</span>
+                      ) : m.send_error ? (
+                        <span title={m.send_error} className="cursor-help rounded-full bg-red-100 px-2 py-0.5 font-medium text-red-800">✖ échec — survolez pour le détail</span>
+                      ) : (
+                        <span className="rounded-full bg-zinc-100 px-2 py-0.5 font-medium text-zinc-700">à envoyer (npm run relance)</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2 text-xs">
+                      {m.rsvp === "non" ? (
+                        <span className="rounded-full bg-red-100 px-2 py-0.5 font-medium text-red-800" title={m.rsvp_at ? `Répondu le ${dateHeure(m.rsvp_at)}` : undefined}>✖ ne viendra pas</span>
+                      ) : m.rsvp === "oui" ? (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800">✔ confirmé(e), créneaux complets</span>
+                      ) : m.maj_at ? (
+                        <span className="text-zinc-400">sans réponse</span>
+                      ) : (
+                        <span className="text-zinc-300">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
       )}

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { repondrePresence } from "@/lib/candidate-actions";
-import { findConvocationByRsvpToken } from "@/lib/convocations";
+import { findConvocationByRsvpToken, jourRelance } from "@/lib/convocations";
 import { heure } from "@/lib/entretiens";
 
 export const metadata: Metadata = {
@@ -36,8 +36,11 @@ export default async function PresencePage({
     );
   }
 
-  const horaire = `${heure(conv.debut)} – ${heure(conv.fin)}`;
   const reponse = conv.rsvp;
+  // Session de rattrapage : le créneau n'est attribué qu'à la confirmation, dans l'ordre des réponses.
+  const relance = jourRelance();
+  const rattrapage = conv.date === relance.date;
+  const enAttente = rattrapage && conv.attente;
 
   return (
     <Shell>
@@ -45,18 +48,33 @@ export default async function PresencePage({
         <p className="text-sm text-zinc-600">{conv.nom ? `Bonjour ${conv.nom},` : "Bonjour,"}</p>
         <h2 className="mt-2 text-xl font-semibold text-zinc-900">Votre entretien</h2>
         <ul className="mt-3 space-y-1 text-zinc-800">
-          <li>
-            📅 <strong>{conv.jour}</strong>, de <strong>{horaire}</strong>
-          </li>
-          <li>👥 Groupe {conv.groupe}</li>
+          {enAttente ? (
+            <>
+              <li>
+                📅 <strong>{conv.jour}</strong>
+              </li>
+              <li>⏱️ Dès que vous confirmez votre présence, votre horaire s&apos;affiche ici et vous est confirmé par email.</li>
+            </>
+          ) : (
+            <>
+              <li>
+                📅 <strong>{conv.jour}</strong>, de <strong>{heure(conv.debut)}</strong> à <strong>{heure(conv.fin)}</strong>
+              </li>
+              <li>👥 Groupe {conv.groupe}</li>
+            </>
+          )}
           <li>📍 Rue J 4, Cocody 2 Plateaux Vallon, non loin de SNEDAI Groupe</li>
         </ul>
 
         {merci === "1" && reponse && (
           <div className={`mt-5 rounded-xl border px-4 py-3 text-sm ${reponse === "oui" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
-            {reponse === "oui"
-              ? "Merci, votre présence est confirmée. Pensez à votre CV imprimé et à arriver 15 minutes avant l'heure."
-              : "Merci de nous avoir prévenus : votre absence est enregistrée. Si votre situation change, vous pouvez modifier votre réponse ci-dessous."}
+            {reponse === "oui" && rattrapage && !conv.attente
+              ? `Merci, votre présence est confirmée : votre créneau est le ${conv.jour} de ${heure(conv.debut)} à ${heure(conv.fin)}. Un email de confirmation vous est envoyé. Pensez à votre CV imprimé et à arriver 15 minutes avant l'heure.`
+              : reponse === "oui" && rattrapage
+                ? "Merci, votre présence est enregistrée. Tous les créneaux sont déjà complets : nous revenons vers vous très vite pour vous proposer un horaire."
+                : reponse === "oui"
+                  ? "Merci, votre présence est confirmée. Pensez à votre CV imprimé et à arriver 15 minutes avant l'heure."
+                  : "Merci de nous avoir prévenus : votre absence est enregistrée. Si votre situation change, vous pouvez modifier votre réponse ci-dessous."}
           </div>
         )}
 

@@ -20,6 +20,7 @@ import {
 } from "./db";
 import { CRENEAUX_JOUR, JOURS_ENTRETIEN, TAILLE_GROUPE, heure, pickPhone, titleCase, type Groupe } from "./entretiens";
 import { createMailer } from "./mailer";
+import { creneauConfirmeHtml, creneauConfirmeSujet, creneauConfirmeTexte } from "./relance-email";
 import { computeResult } from "./results";
 
 /**
@@ -66,7 +67,7 @@ export function creneauLabel(numero: number): string {
 
 export type Retenu = { candidate: Candidate; note: number; nom: string; telephone: string };
 
-function displayName(c: Candidate): string {
+export function displayName(c: Candidate): string {
   const raw = (c.name ?? c.invite_name ?? "").trim();
   return raw ? titleCase(raw) : (c.email ?? "Candidat");
 }
@@ -124,8 +125,10 @@ export async function planifier(): Promise<PlanificationResult> {
   const candidatById = new Map(rows.map((r) => [r.candidate.id, r.candidate]));
   const slots = creneaux();
 
-  // Un candidat supprimé disparaît du planning ; un candidat déjà convoqué garde sa place.
-  const fixes = existants.filter((e) => e.sent_at !== null && candidatById.has(e.candidate_id));
+  // Un candidat supprimé disparaît du planning ; un candidat déjà convoqué garde sa place,
+  // de même que les candidats de la session de rattrapage (gérés par npm run relance).
+  const rattrapage = jourRelance().date;
+  const fixes = existants.filter((e) => (e.sent_at !== null || e.date === rattrapage) && candidatById.has(e.candidate_id));
   const fixesIds = new Set(fixes.map((f) => f.candidate_id));
 
   const sieges = new Map<number, number>();
@@ -170,7 +173,7 @@ export async function planifier(): Promise<PlanificationResult> {
 
   const now = new Date().toISOString();
   const stmts: { sql: string; args: (string | number | null)[] }[] = [
-    { sql: "DELETE FROM convocations WHERE sent_at IS NULL", args: [] },
+    { sql: "DELETE FROM convocations WHERE sent_at IS NULL AND date <> ?", args: [rattrapage] },
   ];
   for (const f of fixes) stmts.push({ sql: "UPDATE convocations SET rang = ? WHERE candidate_id = ?", args: [rang.get(f.candidate_id) ?? f.rang, f.candidate_id] });
   for (const n of nouveaux) {
@@ -231,9 +234,11 @@ async function chargerPlaces(): Promise<PlaceAReorganiser[]> {
   const retenuById = new Map(retenus.map((r) => [r.candidate.id, r]));
   const candidatById = new Map(rows.map((r) => [r.candidate.id, r.candidate]));
   const places: PlaceAReorganiser[] = [];
+  const rattrapage = jourRelance().date;
   for (const e of existants) {
     const cand = candidatById.get(e.candidate_id);
     if (!cand) continue; // candidat supprimé
+    if (e.date === rattrapage) continue; // session de rattrapage : créneaux attribués à la confirmation
     places.push({ id: e.candidate_id, nom: displayName(cand), note: retenuById.get(e.candidate_id)?.note ?? e.note, rsvp: e.rsvp, existant: e });
   }
   const dejaPlaces = new Set(existants.map((e) => e.candidate_id));
@@ -249,10 +254,11 @@ function priorite(rsvp: Rsvp | null): number {
 }
 
 function calculerReorganisation(places: PlaceAReorganiser[]): { affectations: Affectation[]; resultat: ReorganisationResult } {
-  const slots = creneaux();
-  if (places.length > capacite()) {
+  const rattrapage = jourRelance().date;
+  const slots = creneaux().filter((c) => c.date !== rattrapage);
+  if (places.length > slots.length * TAILLE_GROUPE) {
     throw new Error(
-      `${places.length} candidats pour ${capacite()} places (${slots.length} créneaux de ${TAILLE_GROUPE}) : ajoutez un jour ou des créneaux dans lib/entretiens.ts.`,
+      `${places.length} candidats pour ${slots.length * TAILLE_GROUPE} places (${slots.length} créneaux de ${TAILLE_GROUPE}) : ajoutez un jour ou des créneaux dans lib/entretiens.ts.`,
     );
   }
   const ordre = [...places].sort(
@@ -364,6 +370,8 @@ export type PlanningVue = {
   /** Retenus actuels absents du planning : il faut le mettre à jour. */
   nonPlanifies: number;
   capacite: number;
+  /** Session de rattrapage (npm run relance) : candidats relancés sans créneau attribué. */
+  rattrapage: { date: string; jour: string; enAttente: Membre[]; places: number };
 };
 
 export async function getPlanning(): Promise<PlanningVue> {
@@ -374,23 +382,30 @@ export async function getPlanning(): Promise<PlanningVue> {
     if (r.submission && computeResult(r.submission).decision?.code === "retenu") retenusIds.add(r.candidate.id);
   }
 
+  const relance = jourRelance();
+  const versMembre = (c: ConvocationRow): Membre => {
+    const cand = byId.get(c.candidate_id)!.candidate;
+    const ancienGroupe = c.sent_at && c.sent_groupe !== null && c.sent_groupe !== c.groupe ? c.sent_groupe : null;
+    return {
+      ...c,
+      nom: displayName(cand),
+      email: cand.email,
+      telephone: displayPhone(cand),
+      toujoursRetenu: retenusIds.has(cand.id),
+      ancienGroupe,
+      aPrevenir: ancienGroupe !== null && c.rsvp !== "non" && Boolean(cand.email),
+    };
+  };
+  const enAttente = convocations
+    .filter((c) => c.attente && byId.has(c.candidate_id))
+    .map(versMembre)
+    .sort((a, b) => a.nom.localeCompare(b.nom, "fr", { sensitivity: "base" }));
+
   const groupes: GroupeVue[] = [];
   for (const slot of creneaux()) {
     const membres: Membre[] = convocations
-      .filter((c) => c.groupe === slot.numero && byId.has(c.candidate_id))
-      .map((c) => {
-        const cand = byId.get(c.candidate_id)!.candidate;
-        const ancienGroupe = c.sent_at && c.sent_groupe !== null && c.sent_groupe !== c.groupe ? c.sent_groupe : null;
-        return {
-          ...c,
-          nom: displayName(cand),
-          email: cand.email,
-          telephone: displayPhone(cand),
-          toujoursRetenu: retenusIds.has(cand.id),
-          ancienGroupe,
-          aPrevenir: ancienGroupe !== null && c.rsvp !== "non" && Boolean(cand.email),
-        };
-      })
+      .filter((c) => c.groupe === slot.numero && !c.attente && byId.has(c.candidate_id))
+      .map(versMembre)
       .sort((a, b) => a.rang - b.rang);
     if (membres.length === 0) continue;
     groupes.push({
@@ -413,6 +428,7 @@ export async function getPlanning(): Promise<PlanningVue> {
     retenus: retenusIds.size,
     nonPlanifies: [...retenusIds].filter((id) => !planifies.has(id)).length,
     capacite: capacite(),
+    rattrapage: { date: relance.date, jour: relance.jour, enAttente, places: relance.slots.length * TAILLE_GROUPE },
   };
 }
 
@@ -461,14 +477,126 @@ export async function findConvocationByRsvpToken(token: string): Promise<Convoca
   return { ...row, nom: raw ? titleCase(raw) : "", closes: reponsesCloses(row.date) };
 }
 
-/** Enregistre la réponse du candidat (modifiable jusqu'au jour de l'entretien). */
-export async function enregistrerPresence(candidateId: string, rsvp: Rsvp): Promise<boolean> {
+export type ReponseResult = {
+  ok: boolean;
+  /** Session de rattrapage : créneau attribué par cette confirmation (null si tous les créneaux sont pleins). */
+  creneauAttribue?: Creneau | null;
+};
+
+/**
+ * Enregistre la réponse du candidat (modifiable jusqu'au jour de l'entretien).
+ * Sur la session de rattrapage, « oui » attribue le premier créneau qui a encore une place
+ * (les créneaux se remplissent dans l'ordre des confirmations) ; « non » libère la place.
+ */
+export async function enregistrerPresence(candidateId: string, rsvp: Rsvp): Promise<ReponseResult> {
   const db = await getDb();
+  const now = new Date().toISOString();
+  const cur = await db.execute({ sql: "SELECT * FROM convocations WHERE candidate_id = ?", args: [candidateId] });
+  const row = cur.rows[0] ? rowToConvocation(cur.rows[0] as Row) : null;
+  if (!row) return { ok: false };
+
+  if (row.date === jourRelance().date) {
+    if (rsvp === "non") {
+      const slot0 = jourRelance().slots[0];
+      await db.execute({
+        sql: "UPDATE convocations SET rsvp = 'non', rsvp_at = ?, attente = 1, groupe = ?, debut = ?, fin = ?, rang = 0 WHERE candidate_id = ?",
+        args: [now, slot0.numero, slot0.debut, slot0.fin, candidateId],
+      });
+      return { ok: true };
+    }
+    if (!row.attente && row.rsvp === "oui") {
+      await db.execute({ sql: "UPDATE convocations SET rsvp_at = ? WHERE candidate_id = ?", args: [now, candidateId] });
+      return { ok: true, creneauAttribue: jourRelance().slots.find((c) => c.numero === row.groupe) ?? null };
+    }
+    const slot = await attribuerCreneau(candidateId, now);
+    return { ok: true, creneauAttribue: slot };
+  }
+
   const res = await db.execute({
     sql: "UPDATE convocations SET rsvp = ?, rsvp_at = ? WHERE candidate_id = ?",
-    args: [rsvp, new Date().toISOString(), candidateId],
+    args: [rsvp, now, candidateId],
   });
-  return res.rowsAffected > 0;
+  return { ok: res.rowsAffected > 0 };
+}
+
+// ---------- Session de rattrapage (absents et sans réponse relancés) ----------
+
+/** Jour de la session de rattrapage : le dernier jour d'entretien configuré, avec ses créneaux. */
+export function jourRelance(): { date: string; jour: string; slots: Creneau[] } {
+  const tous = creneaux();
+  const date = tous[tous.length - 1].date;
+  const slots = tous.filter((c) => c.date === date);
+  return { date, jour: slots[0].jour, slots };
+}
+
+/** Créneaux annoncés aux relancés : autant qu'il en faut pour les candidats placés sur ce jour (même règle que le script). */
+export async function creneauxOuvertsRelance(): Promise<Creneau[]> {
+  const { date, slots } = jourRelance();
+  const db = await getDb();
+  const res = await db.execute({ sql: "SELECT COUNT(*) AS n FROM convocations WHERE date = ?", args: [date] });
+  const n = Number((res.rows[0] as Row | undefined)?.n ?? 0);
+  return slots.slice(0, Math.max(1, Math.ceil(n / TAILLE_GROUPE)));
+}
+
+/**
+ * Donne au candidat le premier créneau du jour de rattrapage qui a encore une place, en comptant
+ * les candidats déjà confirmés. Le créneau devient « communiqué » (sent_groupe) : l'email de
+ * confirmation le lui indique. Renvoie null si tout est complet (le candidat reste en attente, confirmé).
+ */
+export async function attribuerCreneau(candidateId: string, at = new Date().toISOString()): Promise<Creneau | null> {
+  const db = await getDb();
+  const { date, slots } = jourRelance();
+  const occ = await db.execute({
+    sql: "SELECT groupe, COUNT(*) AS n FROM convocations WHERE date = ? AND rsvp = 'oui' AND attente = 0 AND candidate_id <> ? GROUP BY groupe",
+    args: [date, candidateId],
+  });
+  const pris = new Map(occ.rows.map((r) => [Number(r.groupe), Number(r.n)]));
+  const slot = slots.find((s) => (pris.get(s.numero) ?? 0) < TAILLE_GROUPE) ?? null;
+  if (!slot) {
+    await db.execute({ sql: "UPDATE convocations SET rsvp = 'oui', rsvp_at = ? WHERE candidate_id = ?", args: [at, candidateId] });
+    return null;
+  }
+  await db.execute({
+    sql: `UPDATE convocations SET rsvp = 'oui', rsvp_at = ?, attente = 0, groupe = ?, debut = ?, fin = ?, rang = ?, sent_groupe = ?
+          WHERE candidate_id = ?`,
+    args: [at, slot.numero, slot.debut, slot.fin, (pris.get(slot.numero) ?? 0) + 1, slot.numero, candidateId],
+  });
+  return slot;
+}
+
+/** Email « votre créneau est confirmé » envoyé après le clic (session de rattrapage). */
+export async function envoyerConfirmationCreneau(candidateId: string, baseUrl: string): Promise<void> {
+  const db = await getDb();
+  const res = await db.execute({
+    sql: "SELECT v.*, c.name, c.invite_name, c.email FROM convocations v JOIN candidates c ON c.id = v.candidate_id WHERE v.candidate_id = ?",
+    args: [candidateId],
+  });
+  const r = res.rows[0] as Row | undefined;
+  if (!r || !r.email) return;
+  const row = rowToConvocation(r);
+  if (row.attente || row.rsvp !== "oui") return;
+  const raw = String(r.name ?? r.invite_name ?? "").trim();
+  const input = {
+    nom: raw ? titleCase(raw) : "",
+    groupe: row.groupe,
+    jour: row.jour,
+    debut: row.debut,
+    fin: row.fin,
+    lienPage: `${baseUrl.replace(/\/+$/, "")}/presence/${makeRsvpToken(candidateId)}`,
+  };
+  const mailer = createMailer();
+  try {
+    await mailer.transporter.sendMail({
+      from: { name: mailer.fromName, address: mailer.from },
+      to: String(r.email),
+      replyTo: mailer.from,
+      subject: creneauConfirmeSujet(input),
+      text: creneauConfirmeTexte(input),
+      html: creneauConfirmeHtml(input),
+    });
+  } finally {
+    mailer.transporter.close();
+  }
 }
 
 // ---------- Envoi ----------

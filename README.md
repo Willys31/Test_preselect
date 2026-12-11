@@ -213,6 +213,32 @@ même groupe, sinon des candidats recevraient deux convocations.
 Chaque envoi est noté aussitôt dans `convocations/journal-convocations.csv` : relancer la commande
 n'envoie qu'aux candidats qui n'ont pas encore reçu leur convocation (`--forcer` pour renvoyer).
 
+### Session de rattrapage : relance des absents et des sans-réponse
+
+Après les entretiens, les convoqués absents ou restés sans réponse peuvent être relancés pour une nouvelle journée
+(le dernier jour de `JOURS_ENTRETIEN` dans `lib/entretiens.ts`, même lieu), à partir d'une feuille exportée en CSV
+avec les colonnes Nom, Email et Statut (« Absent » / « Sans réponse ») :
+
+```powershell
+npm run relance -- --fichier candidats-relance.csv --simuler
+npm run relance -- --fichier candidats-relance.csv --test votre@adresse.com
+npm run relance -- --fichier candidats-relance.csv --limite 5
+npm run relance -- --fichier candidats-relance.csv
+```
+
+Le script place chaque candidat sur ce jour dans la table `convocations`, **en attente de créneau**, puis lui envoie
+l'email de `lib/relance-email.ts` avec les boutons « Je confirme ma présence » / « Je ne pourrai pas venir ».
+L'email n'annonce que la journée et les créneaux ouverts (autant que nécessaire pour le nombre de relancés) :
+**le créneau est attribué au clic « Je confirme », dans l'ordre des confirmations** (les 20 premiers à 8h30, les 20
+suivants à 10h00, etc.). Le candidat voit son horaire sur sa page de réponse et le reçoit par email ; s'il se désiste
+ensuite, sa place est libérée. Dans `/admin/entretiens`, la section « Session de rattrapage » liste ceux qui n'ont
+pas encore de créneau, et les confirmés apparaissent dans les groupes du jour (CSV des jurys compris).
+
+`--simuler` n'écrit rien et produit `convocations/apercu-relance.html` ; `--statut absent` ou `--statut sans_reponse`
+limite l'envoi à une catégorie ; relancer la commande n'écrit qu'à ceux qui n'ont pas encore reçu la relance
+(`--forcer` pour renvoyer), jamais à ceux qui ont déjà confirmé. « Mettre à jour le planning » et « Réorganiser selon
+les réponses » ne touchent pas aux candidats de la session de rattrapage.
+
 ## Notation IA des questions ouvertes
 
 À chaque soumission, les trois questions ouvertes (Q6, Q9, Q10) sont envoyées à DeepSeek

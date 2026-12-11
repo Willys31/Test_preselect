@@ -16,6 +16,8 @@ export const TAILLE_GROUPE = 20;
 export const JOURS_ENTRETIEN = [
   { date: "2026-12-08", label: "mardi 8 décembre 2026" },
   { date: "2026-12-09", label: "mercredi 9 décembre 2026" },
+  // Session de rattrapage pour les absents et les sans-réponse (npm run relance).
+  { date: "2026-12-14", label: "lundi 14 décembre 2026" },
 ];
 
 /** Créneaux de 1h30 d'une journée, pause de 13h00 à 14h00. */

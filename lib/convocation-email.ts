@@ -132,7 +132,7 @@ function texteModele(c: ConvocationInput): string {
 }
 
 /** Marque remplacée par les boutons dans la version HTML. */
-const PRESENCE_MARQUE = "@@PRESENCE@@";
+export const PRESENCE_MARQUE = "@@PRESENCE@@";
 
 function valeurs(c: ConvocationInput, presence: string): Record<(typeof CHAMPS)[number], string> {
   return {
@@ -155,19 +155,29 @@ function remplir(modele: string, c: ConvocationInput, presence = ""): string {
     .replace(/\n\n\n+/g, "\n\n");
 }
 
+/** Bloc présence (version texte) : phrase d'introduction puis les deux liens. */
+export function blocPresenceTexte(intro: string, lienOui: string, lienNon: string): string {
+  return PRESENCE_TEXTE.replace("{intro}", intro).replace("{lienOui}", lienOui).replace("{lienNon}", lienNon);
+}
+
+/** Bloc présence (version HTML) : les deux boutons, partagé avec l'email de relance. */
+export function blocPresenceHtml(intro: string, lienOui: string, lienNon: string): string {
+  const btn = (href: string, label: string, bg: string) =>
+    `<a href="${esc(href)}" style="display:inline-block;margin:0 8px 8px 0;padding:12px 18px;border-radius:8px;background:${bg};color:#ffffff;font-weight:bold;text-decoration:none;">${label}</a>`;
+  return `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:4px 0 12px;"><tr><td style="font-size:15px;line-height:1.5;">
+<p style="margin:0 0 10px;"><strong>Serez-vous présent(e) ?</strong> ${esc(intro)}</p>
+${btn(lienOui, "✔ Je confirme ma présence", "#047857")}${btn(lienNon, "✖ Je ne pourrai pas venir", "#b91c1c")}
+</td></tr></table>`;
+}
+
 function presenceTexte(c: ConvocationInput): string {
   if (!c.lienOui || !c.lienNon) return "";
-  return PRESENCE_TEXTE.replace("{intro}", presenceIntro(c)).replace("{lienOui}", c.lienOui).replace("{lienNon}", c.lienNon);
+  return blocPresenceTexte(presenceIntro(c), c.lienOui, c.lienNon);
 }
 
 function presenceHtml(c: ConvocationInput): string {
   if (!c.lienOui || !c.lienNon) return "";
-  const btn = (href: string, label: string, bg: string) =>
-    `<a href="${esc(href)}" style="display:inline-block;margin:0 8px 8px 0;padding:12px 18px;border-radius:8px;background:${bg};color:#ffffff;font-weight:bold;text-decoration:none;">${label}</a>`;
-  return `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:4px 0 12px;"><tr><td style="font-size:15px;line-height:1.5;">
-<p style="margin:0 0 10px;"><strong>Serez-vous présent(e) ?</strong> ${esc(presenceIntro(c))}</p>
-${btn(c.lienOui, "✔ Je confirme ma présence", "#047857")}${btn(c.lienNon, "✖ Je ne pourrai pas venir", "#b91c1c")}
-</td></tr></table>`;
+  return blocPresenceHtml(presenceIntro(c), c.lienOui, c.lienNon);
 }
 
 const TOUS_MODELES = `${CONVOCATION_SUJET}\n${CONVOCATION_TEXTE}\n${NOUVEAU_CRENEAU_SUJET}\n${NOUVEAU_CRENEAU_TEXTE}`;
@@ -204,7 +214,7 @@ function inline(s: string): string {
 }
 
 /** Paragraphes, sauts de ligne et puces du texte en HTML. */
-function texteEnHtml(texte: string): string {
+export function texteEnHtml(texte: string): string {
   const BULLET = /^\s*-\s+/;
   return texte
     .trim()
