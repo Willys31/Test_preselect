@@ -80,6 +80,7 @@ async function migrate(client: Client): Promise<void> {
   const cols = new Set(info.rows.map((r) => String((r as Row).name)));
   if (!cols.has("invite_name")) await client.execute("ALTER TABLE candidates ADD COLUMN invite_name TEXT");
   if (!cols.has("invited_at")) await client.execute("ALTER TABLE candidates ADD COLUMN invited_at TEXT");
+  if (!cols.has("thanked_at")) await client.execute("ALTER TABLE candidates ADD COLUMN thanked_at TEXT");
   if (!cols.has("invite_phone")) await client.execute("ALTER TABLE candidates ADD COLUMN invite_phone TEXT");
   const conv = await client.execute("PRAGMA table_info(convocations)");
   const convCols = new Set(conv.rows.map((r) => String((r as Row).name)));
@@ -124,6 +125,8 @@ export type Candidate = {
   invite_phone: string | null;
   /** Date d'envoi de l'email d'invitation (null tant qu'il n'a pas été envoyé). */
   invited_at: string | null;
+  /** Date d'envoi de la réponse négative (liste d'attente / non retenu), null sinon. */
+  thanked_at: string | null;
   /** Lot de génération (ex. « Vague 1 »). */
   batch: string | null;
   /** Nom déclaré par le candidat au démarrage du test. */
@@ -221,6 +224,7 @@ export function rowToCandidate(r: Row): Candidate {
     invite_name: strOrNull(r.invite_name),
     invite_phone: strOrNull(r.invite_phone),
     invited_at: strOrNull(r.invited_at),
+    thanked_at: strOrNull(r.thanked_at),
     batch: strOrNull(r.batch),
     name: strOrNull(r.name),
     phone: strOrNull(r.phone),

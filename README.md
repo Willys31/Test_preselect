@@ -239,6 +239,25 @@ limite l'envoi à une catégorie ; relancer la commande n'écrit qu'à ceux qui 
 (`--forcer` pour renvoyer), jamais à ceux qui ont déjà confirmé. « Mettre à jour le planning » et « Réorganiser selon
 les réponses » ne touchent pas aux candidats de la session de rattrapage.
 
+## Réponse négative : remercier les candidats « Liste d'attente » et « Non retenu »
+
+Un email de remerciement par personne (modèle dans `lib/remerciement-email.ts`, objet
+« Réponse à votre candidature — Elite Experience Group »), envoyé depuis la boîte de
+l'entreprise. Les destinataires sont lus dans la base : tous les candidats dont la décision
+actuelle du test est « Liste d'attente » ou « Non retenu », **sauf** ceux qui figurent dans
+un planning d'entretien (ils ne reçoivent jamais de réponse négative).
+
+```bash
+npm run remercier -- --simuler            # liste les destinataires, écrit convocations/apercu-remerciement.html
+npm run remercier -- --test moi@exemple.com   # un seul email d'exemple, aucun candidat contacté
+npm run remercier -- --decision attente   # seulement la liste d'attente (ou non_retenu)
+npm run remercier                         # envoi réel, ~3 s entre deux emails
+```
+
+Chaque envoi est noté dans `candidates.thanked_at` : la page `/admin` affiche
+« ✉️ réponse envoyée » sous la décision, et relancer la commande n'écrit qu'à ceux qui n'ont
+pas encore reçu l'email (`--forcer` pour renvoyer). Journal : `envois-remerciements-<date>.csv`.
+
 ## Notation IA des questions ouvertes
 
 À chaque soumission, les trois questions ouvertes (Q6, Q9, Q10) sont envoyées à DeepSeek

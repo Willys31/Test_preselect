@@ -120,6 +120,7 @@ function blank(email: string | null, batch: string | null, createdAt: string): C
     invite_name: null,
     invite_phone: null,
     invited_at: null,
+    thanked_at: null,
     batch,
     name: null,
     phone: null,

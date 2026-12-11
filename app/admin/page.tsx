@@ -304,9 +304,16 @@ export default async function AdminPage({
                       <td className="px-4 py-3 text-center text-base font-bold">{result?.total !== null && result ? formatScore(result.total) : "—"}</td>
                       <td className="px-4 py-3">
                         {result?.decision ? (
-                          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${DECISION_STYLE[result.decision.code]}`}>
-                            {DECISION_LABEL[result.decision.code]}
-                          </span>
+                          <>
+                            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${DECISION_STYLE[result.decision.code]}`}>
+                              {DECISION_LABEL[result.decision.code]}
+                            </span>
+                            {candidate.thanked_at && (
+                              <div className="mt-1 text-[11px] text-zinc-500" title={new Date(candidate.thanked_at).toLocaleString("fr-FR")}>
+                                ✉️ réponse envoyée
+                              </div>
+                            )}
+                          </>
                         ) : (
                           <span className="text-xs text-zinc-400">—</span>
                         )}

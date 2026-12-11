@@ -12,7 +12,8 @@
     "envoyer": "tsx --env-file-if-exists=.env.local scripts/envoyer-invitations.ts",
     "planning": "tsx scripts/planning-entretiens.ts",
     "convoquer": "tsx --env-file-if-exists=.env.local scripts/envoyer-convocations.ts",
-    "relance": "tsx --env-file-if-exists=.env.local scripts/envoyer-relance.ts"
+    "relance": "tsx --env-file-if-exists=.env.local scripts/envoyer-relance.ts",
+    "remercier": "tsx --env-file-if-exists=.env.local scripts/envoyer-remerciements.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
