@@ -310,9 +310,6 @@ export default async function EntretiensPage() {
                           <Link href={`/admin/candidats/${m.candidate_id}`} className="font-medium text-zinc-900 hover:underline">
                             {m.nom}
                           </Link>
-                          {!m.toujoursRetenu && (
-                            <div className="text-xs text-amber-700">n&apos;est plus « retenu » aujourd&apos;hui</div>
-                          )}
                         </td>
                         <td className="px-4 py-2 text-zinc-700">{m.telephone || "—"}</td>
                         <td className="px-4 py-2 text-zinc-700">
