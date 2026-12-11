@@ -84,6 +84,7 @@ function findColumn(header: string[], patterns: RegExp[]): number {
 function parseStatut(raw: string): StatutRelance | null {
   const s = strip(raw);
   if (/absent/.test(s)) return "absent";
+  if (/non convoqu|jamais convoqu|nouveau|retenu/.test(s)) return "non_convoque";
   if (/sans|aucune|pas de rep|no ?answer/.test(s)) return "sans_reponse";
   return null;
 }
@@ -173,12 +174,12 @@ const csvCell = (v: string) => `"${v.replace(/"/g, '""')}"`;
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.aide || !args.fichier) { usage(); process.exitCode = args.aide ? 0 : 1; return; }
-  if (args.statut && args.statut !== "absent" && args.statut !== "sans_reponse") throw new Error("--statut attend « absent » ou « sans_reponse ».");
+  if (args.statut && !["absent", "sans_reponse", "non_convoque"].includes(args.statut)) throw new Error("--statut attend « absent », « sans_reponse » ou « non_convoque ».");
 
   const baseUrl = (process.env.APP_URL ?? "").trim().replace(/\/+$/, "");
   const { liste, invalides, doublons, sansStatut } = lireFeuille(args.fichier);
-  const nb = { absent: liste.filter((d) => d.statut === "absent").length, sans: liste.filter((d) => d.statut === "sans_reponse").length };
-  console.log(`${liste.length} candidat(s) dans ${args.fichier} : ${nb.absent} absent(s), ${nb.sans} sans réponse` + (doublons ? ` · ${doublons} doublon(s) ignoré(s)` : ""));
+  const nb = { absent: liste.filter((d) => d.statut === "absent").length, sans: liste.filter((d) => d.statut === "sans_reponse").length, nouveaux: liste.filter((d) => d.statut === "non_convoque").length };
+  console.log(`${liste.length} candidat(s) dans ${args.fichier} : ${nb.absent} absent(s), ${nb.sans} sans réponse, ${nb.nouveaux} jamais convoqué(s)` + (doublons ? ` · ${doublons} doublon(s) ignoré(s)` : ""));
   if (invalides.length) console.log(`⚠ ${invalides.length} ligne(s) sans email valide, ignorée(s) : ${invalides.join(" ; ")}`);
   if (sansStatut.length) console.log(`ℹ ${sansStatut.length} ligne(s) sans statut, traitée(s) comme « sans réponse » : ${sansStatut.join(" ; ")}`);
 

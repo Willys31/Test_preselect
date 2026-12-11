@@ -47,11 +47,13 @@ Cordialement,
 L'équipe Elite Experience`;
 
 /** Phrase d'introduction selon le statut noté dans la feuille. */
-export const SITUATIONS: Record<"absent" | "sans_reponse", string> = {
+export const SITUATIONS: Record<"absent" | "sans_reponse" | "non_convoque", string> = {
   absent:
     "Vous étiez convoqué(e) à un entretien les 8 et 9 décembre derniers et vous n'avez pas pu être présent(e).",
   sans_reponse:
     "Nous vous avions convoqué(e) à un entretien les 8 et 9 décembre derniers, mais nous n'avons pas reçu de réponse de votre part.",
+  non_convoque:
+    "Félicitations : vous faites partie des candidats retenus à l'issue du test de présélection de la formation en alternance au métier de Conseiller de vente.",
 };
 
 const PRESENCE_INTRO = "Serez-vous présent(e) à cette nouvelle date ? Cliquez sur l'un des deux boutons :";

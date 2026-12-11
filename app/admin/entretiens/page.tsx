@@ -181,9 +181,12 @@ export default async function EntretiensPage() {
       )}
 
       {vue.rattrapage.enAttente.length > 0 && (
-        <section className="rounded-2xl border border-sky-200 bg-white shadow-sm">
-          <div className="border-b border-sky-100 bg-sky-50/60 px-5 py-4">
-            <h2 className="text-base font-semibold text-zinc-900">Session de rattrapage · {vue.rattrapage.jour}</h2>
+        <details open className="group rounded-2xl border border-sky-200 bg-white shadow-sm">
+          <summary className="cursor-pointer list-none border-b border-sky-100 bg-sky-50/60 px-5 py-4 [&::-webkit-details-marker]:hidden">
+            <h2 className="flex items-center gap-3 text-base font-semibold text-zinc-900">
+              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-100 text-xs text-sky-700 transition-transform group-open:rotate-180" aria-hidden>▼</span>
+              Session de rattrapage · {vue.rattrapage.jour}
+            </h2>
             <p className="mt-0.5 text-sm text-zinc-600">
               Candidats relancés (absents ou sans réponse à la première convocation). Leur créneau est attribué au moment où ils
               cliquent « Je confirme ma présence », dans l&apos;ordre des confirmations ({TAILLE_GROUPE} par créneau) : ils rejoignent alors
@@ -197,7 +200,7 @@ export default async function EntretiensPage() {
               </span>{" "}
               · {vue.rattrapage.places} places
             </p>
-          </div>
+          </summary>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500">
@@ -246,16 +249,21 @@ export default async function EntretiensPage() {
               </tbody>
             </table>
           </div>
-        </section>
+        </details>
       )}
 
       {vue.groupes.length > 0 && (
         <div className="space-y-4">
           <h2 className="text-base font-semibold text-zinc-900">3. Groupes et envoi des emails</h2>
+          <p className="text-xs text-zinc-500">Cliquez sur un groupe pour afficher ou masquer ses candidats.</p>
           {vue.groupes.map((g) => (
-            <section key={g.numero} className="rounded-2xl border border-zinc-200 bg-white shadow-sm">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 px-5 py-4">
-                <div>
+            <details key={g.numero} className="group relative rounded-2xl border border-zinc-200 bg-white shadow-sm open:shadow-md">
+              <summary className="flex cursor-pointer list-none items-start gap-3 px-5 py-4 sm:pr-80 [&::-webkit-details-marker]:hidden">
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs text-zinc-600 transition-transform group-open:rotate-180" aria-hidden>
+                    ▼
+                  </span>
+                  <div>
                   <h3 className="text-base font-semibold text-zinc-900">
                     Groupe {g.numero} <span className="font-normal text-zinc-500">·</span> {g.jour}{" "}
                     <span className="font-normal text-zinc-500">·</span> {heure(g.debut)} – {heure(g.fin)}
@@ -273,10 +281,15 @@ export default async function EntretiensPage() {
                       </>
                     )}
                   </p>
+                  </div>
                 </div>
+                {/* Le formulaire d'envoi reste cliquable sans ouvrir ou fermer le groupe. */}
+              </summary>
+              {/* Sur petit écran, le bouton d'envoi passe sous l'en-tête (visible groupe ouvert). */}
+              <div className="px-5 pb-3 sm:absolute sm:right-5 sm:top-4 sm:max-w-72 sm:p-0">
                 <EnvoyerGroupeForm groupe={g.numero} aEnvoyer={g.aEnvoyer} aPrevenir={g.aPrevenir} envoyes={g.envoyes} desactive={missing.length > 0} />
               </div>
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto border-t border-zinc-100">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-zinc-50 text-xs uppercase tracking-wide text-zinc-500">
                     <tr>
@@ -349,7 +362,7 @@ export default async function EntretiensPage() {
                   </tbody>
                 </table>
               </div>
-            </section>
+            </details>
           ))}
         </div>
       )}
